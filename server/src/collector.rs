@@ -13,6 +13,7 @@ use crate::backup::{self, ActiveBackup, HyperBackupTask, Report, Section};
 use crate::config::Config;
 use crate::connections::{self, Address, Connection, Input, Refusal, Store};
 use crate::dsm::{Error, Result};
+use crate::hardware::{self, Details, Hardware};
 use crate::status::{self, Context, Task};
 
 /// One read, including login and logout, may not take longer than this.
@@ -42,6 +43,7 @@ struct State {
     login_rejected: bool,
     hyper_backup: Package<Vec<HyperBackupTask>>,
     active_backup: Package<ActiveBackup>,
+    hardware: Package<Hardware>,
 }
 
 struct Package<T> {
@@ -116,6 +118,17 @@ pub struct NasView {
     pub checked_at: Option<i64>,
     pub hyper_backup: PackageView,
     pub active_backup: PackageView,
+    pub hardware: HardwareView,
+}
+
+#[derive(Serialize)]
+pub struct HardwareView {
+    #[serde(flatten)]
+    pub package: PackageView,
+    /// The details are old and may no longer be true.
+    pub stale: bool,
+    pub read_at: Option<i64>,
+    pub details: Option<Details>,
 }
 
 #[derive(Serialize)]
@@ -252,7 +265,7 @@ impl Collector {
         for entry in self.lock().values() {
             let state = entry.lock();
             tasks.extend(state.tasks(&self.config, &entry.connection, now, max_age));
-            views.push(state.view(&entry.connection));
+            views.push(state.view(&self.config, &entry.connection, now, max_age));
         }
         tasks.sort_by(|a, b| {
             let key = |task: &Task| (task.health, task.last_success);
@@ -327,44 +340,57 @@ impl State {
                 self.error = None;
                 self.hyper_backup.update(report.hyper_backup, now);
                 self.active_backup.update(report.active_backup, now);
+                self.hardware.update(report.hardware, now);
             }
             Err(error) => self.error = Some(error.to_string()),
         }
     }
 
+    fn is_stale<T>(&self, package: &Package<T>, now: i64, max_age: i64) -> bool {
+        self.error.is_some() || package.error.is_some() || now - package.read_at > max_age
+    }
+
     fn tasks(&self, config: &Config, connection: &Connection, now: i64, max_age: i64) -> Vec<Task> {
-        let context = |error: &Option<String>, read_at: i64| Context {
+        let context = |stale| Context {
             config,
             connection,
-            stale: self.error.is_some() || error.is_some() || now - read_at > max_age,
+            stale,
             now,
         };
         let mut tasks = Vec::new();
         let package = &self.hyper_backup;
         if let Some(data) = &package.data {
-            let context = context(&package.error, package.read_at);
+            let context = context(self.is_stale(package, now, max_age));
             tasks.extend(status::hyper_backup_tasks(&context, data));
         }
         let package = &self.active_backup;
         if let Some(data) = &package.data {
-            let context = context(&package.error, package.read_at);
+            let context = context(self.is_stale(package, now, max_age));
             tasks.extend(status::active_backup_tasks(&context, data));
         }
         tasks
     }
 
-    fn view(&self, connection: &Connection) -> NasView {
+    fn view(&self, config: &Config, connection: &Connection, now: i64, max_age: i64) -> NasView {
         let warnings = self.active_backup.data.as_ref();
         let warnings = warnings.map(|abb| abb.warnings.clone()).unwrap_or_default();
         let hyper_backup = self.hyper_backup.view(Vec::new());
         let active_backup = self.active_backup.view(warnings);
+        let data = self.hardware.data.as_ref();
+        let warnings = data.map(|hardware| hardware.warnings.clone());
+        let hardware = HardwareView {
+            package: self.hardware.view(warnings.unwrap_or_default()),
+            stale: data.is_some() && self.is_stale(&self.hardware, now, max_age),
+            read_at: data.map(|_| self.hardware.read_at),
+            details: data.map(|data| hardware::details(data, config.volume_full_percent)),
+        };
         let failed =
             |package: &PackageView| package.error.is_some() || !package.warnings.is_empty();
         let state = if self.error.is_some() {
             "unreachable"
         } else if self.checked_at.is_none() {
             "pending"
-        } else if failed(&hyper_backup) || failed(&active_backup) {
+        } else if failed(&hyper_backup) || failed(&active_backup) || failed(&hardware.package) {
             "partial"
         } else {
             "ok"
@@ -382,6 +408,7 @@ impl State {
             checked_at: self.checked_at,
             hyper_backup,
             active_backup,
+            hardware,
         }
     }
 }
@@ -399,6 +426,7 @@ mod tests {
         Report {
             hyper_backup,
             active_backup: Section::Missing,
+            hardware: Section::Missing,
         }
     }
 
@@ -421,6 +449,28 @@ mod tests {
         state.tasks(&Config::default(), &connection(), now, 3600)[0].health
     }
 
+    fn view(state: &State, now: i64) -> NasView {
+        state.view(&Config::default(), &connection(), now, 3600)
+    }
+
+    #[test]
+    fn hardware_goes_stale_with_the_nas() {
+        let mut state = State::default();
+        assert!(!view(&state, NOW).hardware.stale);
+        let mut good = good();
+        good.hardware = Section::Read(Hardware {
+            storage: json!({"disks": [{"status": "normal"}]}),
+            system: None,
+            utilization: None,
+            warnings: Vec::new(),
+        });
+        state.apply(Ok(good), NOW);
+        assert!(!view(&state, NOW).hardware.stale);
+        state.apply(Err(Error::Unreachable("down".into())), NOW + 60);
+        let hardware = view(&state, NOW + 60).hardware;
+        assert!(hardware.stale && hardware.details.is_some());
+    }
+
     #[test]
     fn losing_the_nas_turns_old_results_stale() {
         let mut state = State::default();
@@ -428,7 +478,7 @@ mod tests {
         assert_eq!(health(&state, NOW), Health::Ok);
         state.apply(Err(Error::Unreachable("down".into())), NOW + 60);
         assert_eq!(health(&state, NOW + 60), Health::Stale);
-        assert_eq!(state.view(&connection()).state, "unreachable");
+        assert_eq!(view(&state, NOW).state, "unreachable");
         state.apply(Ok(good()), NOW + 120);
         assert_eq!(health(&state, NOW + 120), Health::Ok);
     }
@@ -439,7 +489,7 @@ mod tests {
         state.apply(Ok(good()), NOW);
         state.apply(Ok(report(Section::Failed("permission".into()))), NOW + 60);
         assert_eq!(health(&state, NOW + 60), Health::Stale);
-        assert_eq!(state.view(&connection()).state, "partial");
+        assert_eq!(view(&state, NOW).state, "partial");
     }
 
     #[test]

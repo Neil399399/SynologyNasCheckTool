@@ -9,7 +9,12 @@ import { Notice } from "@/components/notice";
 import { OverviewGate } from "@/components/overview-gate";
 import { StatCard } from "@/components/stat-card";
 import { siteLabel } from "@/lib/format";
-import { isAbnormal, nasProblems, needsAttention } from "@/lib/health";
+import {
+  hardwareProblems,
+  isAbnormal,
+  nasProblems,
+  needsAttention,
+} from "@/lib/health";
 import { NasStatus, Overview } from "@/types/backup";
 
 function NasProblem({ nas }: { nas: NasStatus }) {
@@ -23,6 +28,31 @@ function NasProblem({ nas }: { nas: NasStatus }) {
       {nasProblems(nas, t).map((reason, index) => (
         <div key={index}>{reason}</div>
       ))}
+    </Notice>
+  );
+}
+
+function HardwareProblem({ nas }: { nas: NasStatus }) {
+  const { t } = useTranslation();
+  const { details, stale } = nas.hardware;
+
+  // Old findings are not repeated here; the lost connection is reported instead.
+  if (!details || stale) return null;
+  const problems = hardwareProblems(details, t);
+
+  if (problems.length === 0) return null;
+
+  return (
+    <Notice
+      title={`${siteLabel(nas)} · ${t("hardware_problem")}`}
+      tone={details.level === "critical" ? "red" : "amber"}
+    >
+      {problems.map((problem, index) => (
+        <div key={index}>{problem}</div>
+      ))}
+      <Link className="font-semibold underline" href="/health">
+        {t("see_details")}
+      </Link>
     </Notice>
   );
 }
@@ -83,6 +113,9 @@ function Dashboard({ data }: { data: Overview }) {
       </div>
       {problems.map((nas) => (
         <NasProblem key={nas.id} nas={nas} />
+      ))}
+      {data.nas.map((nas) => (
+        <HardwareProblem key={nas.id} nas={nas} />
       ))}
       <BackupTable data={data} />
     </>

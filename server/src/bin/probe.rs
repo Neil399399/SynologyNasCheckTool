@@ -11,6 +11,7 @@ use synology_nas_check::backup::{
     self, ActiveBackup, HyperBackupTask, Report, Section, abb_outcome, hyper_backup_outcome,
 };
 use synology_nas_check::dsm::{DsmClient, Error, Result, Tls};
+use synology_nas_check::hardware::{self, Hardware};
 use synology_nas_check::quickconnect;
 use synology_nas_check::redact::redact;
 
@@ -126,6 +127,7 @@ fn print_report(report: &Report, days: u32) {
     print_section("Active Backup for Business", &report.active_backup, |abb| {
         print_abb(abb, days)
     });
+    print_section("NAS", &report.hardware, print_hardware);
 }
 
 fn print_section<T>(title: &str, section: &Section<T>, show: impl Fn(&T)) {
@@ -193,6 +195,49 @@ fn print_hyper_backup(tasks: &Vec<HyperBackupTask>) {
                 "none"
             ),
             text(&status["next_bkp_time"], "not scheduled"),
+        );
+    }
+}
+
+fn print_hardware(data: &Hardware) {
+    let system = data.system.as_ref().unwrap_or(&Value::Null);
+    println!(
+        "Model: {}  {}",
+        text(&system["model"], "unknown"),
+        text(&system["version_string"], "")
+    );
+    for warning in &data.warnings {
+        println!("  Warning: {warning}");
+    }
+    // No limit of its own: how full is too full is a setting of the server.
+    let details = hardware::details(data, 100);
+    let codes = |codes: &[String]| {
+        if codes.is_empty() {
+            "normal".to_string()
+        } else {
+            codes.join(" ")
+        }
+    };
+    for (kind, spaces) in [("Volume", &details.volumes), ("Pool", &details.pools)] {
+        for space in spaces {
+            println!(
+                "- {kind} {}: {:?} ({})  RAID: {}",
+                space.id,
+                space.level,
+                codes(&space.codes),
+                space.raid.as_deref().unwrap_or("unknown")
+            );
+        }
+    }
+    for disk in &details.disks {
+        println!(
+            "- {} {}: {:?} ({})  {}",
+            disk.name,
+            disk.model,
+            disk.level,
+            codes(&disk.codes),
+            disk.temperature
+                .map_or("no temperature".into(), |t| format!("{t} °C"))
         );
     }
 }

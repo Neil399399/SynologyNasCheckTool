@@ -19,6 +19,8 @@ pub struct Config {
     pub interval_minutes: u32,
     pub history_days: u32,
     pub overdue_hours: OverdueHours,
+    /// A volume this full needs attention.
+    pub volume_full_percent: u32,
     /// Limits for single tasks, by task name.
     pub task_overdue_hours: HashMap<String, u32>,
     /// Entries of the first version. Imported once, when there are no connections yet.
@@ -56,6 +58,7 @@ impl Default for Config {
             interval_minutes: 30,
             history_days: 90,
             overdue_hours: OverdueHours::default(),
+            volume_full_percent: 90,
             task_overdue_hours: HashMap::new(),
             nas: Vec::new(),
         }
@@ -90,6 +93,9 @@ impl Config {
         let limits = limits.chain([config.overdue_hours.scheduled, config.overdue_hours.manual]);
         if limits.max() > Some(config.history_days.saturating_mul(24)) {
             return Err("an overdue limit is longer than history_days".into());
+        }
+        if !(1..=100).contains(&config.volume_full_percent) {
+            return Err("volume_full_percent must be from 1 to 100".into());
         }
         Ok(config)
     }
@@ -129,6 +135,7 @@ mod tests {
     fn rejects_mistakes() {
         for text in [
             "unknown = 1",
+            "volume_full_percent = 0",
             "[overdue_hours]\nmanual = 99999",
             "[task_overdue_hours]\nT = 99999",
         ] {

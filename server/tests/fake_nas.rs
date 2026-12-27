@@ -8,6 +8,7 @@ use axum::{Json, Router, routing::post};
 use serde_json::{Value, json};
 use synology_nas_check::backup::{self, Outcome, Report, Section, hyper_backup_outcome};
 use synology_nas_check::dsm::DsmClient;
+use synology_nas_check::hardware::{self, Level};
 
 const NOW: i64 = 1_798_300_000;
 const DAY: i64 = 86400;
@@ -38,6 +39,9 @@ impl Default for Nas {
                 "SYNO.ActiveBackup.Task",
                 "SYNO.ActiveBackup.Log",
                 "SYNO.ActiveBackup.Overview",
+                "SYNO.Storage.CGI.Storage",
+                "SYNO.DSM.Info",
+                "SYNO.Core.System.Utilization",
             ],
             errors: HashMap::new(),
             reject_new_fields: false,
@@ -100,6 +104,12 @@ async fn reply(State(nas): State<Nas>, Form(form): Form<HashMap<String, String>>
             {"device": {"device_id": 1}, "transfer_list": [run(10, 2, 2), run(11, 2, 1)]},
             // 99 belongs to another task and must not be counted.
             {"device": {"device_id": 2}, "transfer_list": [run(10, 2, 2), run(11, 4, 1), run(99, 2, 0)]}]}),
+        (_, "load_info") => json!({
+            "disks": [{"id": "sda", "serial": "SECRET", "status": "normal"}],
+            "storagePools": [], "volumes": [{"id": "volume_1", "status": "normal"}]}),
+        (_, "getinfo") => json!({"model": "DS918+", "serial": "SECRET", "temperature": 40}),
+        (_, "get") => json!({"cpu": {"user_load": 4, "system_load": 2, "other_load": 3},
+            "memory": {"real_usage": 24}}),
         _ => return fail(103),
     };
     Json(json!({"success": true, "data": data}))
@@ -161,6 +171,29 @@ async fn partial_success_names_the_failed_device() {
         .map(|d| d.last.as_ref().unwrap()["status"].as_i64().unwrap())
         .collect();
     assert_eq!(statuses, [2, 4]);
+}
+
+#[tokio::test]
+async fn reads_the_nas_itself_without_serial_numbers() {
+    let mut nas = Nas::default();
+    let report = read(nas.clone()).await;
+    let Section::Read(hardware) = &report.hardware else {
+        panic!("{:?}", report.hardware)
+    };
+    assert!(!serde_json::to_string(hardware).unwrap().contains("SECRET"));
+    let details = hardware::details(hardware, 90);
+    assert_eq!(details.level, Level::Ok);
+    assert_eq!(details.cpu_percent, Some(9));
+
+    // CPU load is optional, the storage state is not.
+    nas.errors
+        .insert(("SYNO.Core.System.Utilization", "get"), 1055);
+    assert!(read(nas.clone()).await.is_complete());
+    nas.errors
+        .insert(("SYNO.Storage.CGI.Storage", "load_info"), 105);
+    let report = read(nas).await;
+    assert!(matches!(report.hardware, Section::Failed(_)));
+    assert_eq!(abb(&report).tasks.len(), 1);
 }
 
 #[tokio::test]

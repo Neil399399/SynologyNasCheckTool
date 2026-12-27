@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::dsm::{DsmClient, Error, Result};
+use crate::hardware::{self, Hardware};
 
 const ABB_SUCCESS: i64 = 2;
 const ABB_ACTION_BACKUP: i64 = 1;
@@ -41,6 +42,7 @@ pub enum Section<T> {
 pub struct Report {
     pub hyper_backup: Section<Vec<HyperBackupTask>>,
     pub active_backup: Section<ActiveBackup>,
+    pub hardware: Section<Hardware>,
 }
 
 #[derive(Debug, Serialize)]
@@ -81,11 +83,13 @@ impl Report {
             Section::Read(tasks) if tasks.iter().all(|t| t.status.is_ok()));
         let active_backup = matches!(&self.active_backup,
             Section::Read(abb) if abb.warnings.is_empty());
-        hyper_backup && active_backup
+        let hardware = matches!(&self.hardware,
+            Section::Read(hardware) if hardware.warnings.is_empty());
+        hyper_backup && active_backup && hardware
     }
 }
 
-/// Reads both packages. One failing does not affect the other.
+/// Reads both packages and the NAS itself. One failing does not affect the others.
 pub async fn read(client: &DsmClient, now: i64, days: u32) -> Report {
     let hyper_backup = if client.has("SYNO.Backup.Task") {
         section(read_hyper_backup(client).await)
@@ -97,9 +101,15 @@ pub async fn read(client: &DsmClient, now: i64, days: u32) -> Report {
     } else {
         Section::Missing
     };
+    let hardware = if hardware::is_available(client) {
+        section(hardware::read(client).await)
+    } else {
+        Section::Missing
+    };
     Report {
         hyper_backup,
         active_backup,
+        hardware,
     }
 }
 
@@ -112,12 +122,20 @@ fn section<T>(result: Result<T>) -> Section<T> {
 
 /// Takes a required list field. If it is missing the API changed; that is not "no tasks".
 fn take_list(data: &mut Value, key: &str) -> Result<Vec<Value>> {
-    match data[key].take() {
-        Value::Array(items) => Ok(items),
-        _ => Err(Error::Other(format!(
-            "the response has no {key}; the DSM API may have changed"
-        ))),
+    require_list(data, key)?;
+    Ok(data[key]
+        .as_array_mut()
+        .map(std::mem::take)
+        .unwrap_or_default())
+}
+
+pub(crate) fn require_list(data: &Value, key: &str) -> Result<()> {
+    if data[key].is_array() {
+        return Ok(());
     }
+    Err(Error::Other(format!(
+        "the response has no {key}; the DSM API may have changed"
+    )))
 }
 
 async fn read_hyper_backup(client: &DsmClient) -> Result<Vec<HyperBackupTask>> {

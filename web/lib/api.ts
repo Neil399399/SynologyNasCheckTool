@@ -50,6 +50,10 @@ export function useOverview() {
             ...task,
             health: "stale" as const,
           })),
+          nas: query.data.nas.map((nas) => ({
+            ...nas,
+            hardware: { ...nas.hardware, stale: true },
+          })),
         }
       : query.data;
 

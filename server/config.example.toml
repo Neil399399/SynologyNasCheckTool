@@ -12,6 +12,9 @@ data_dir = "data"
 interval_minutes = 30
 history_days = 90
 
+# A volume this full is marked as needing attention.
+volume_full_percent = 90
+
 # Hours without a successful backup before a task is overdue.
 # "manual" applies to tasks without a next run time (started by hand or by an event).
 [overdue_hours]

@@ -57,6 +57,55 @@ export interface PackageStatus {
   warnings: string[];
 }
 
+/** Mirrors `server/src/hardware.rs`. */
+export type Level = "critical" | "warning" | "unknown" | "busy" | "ok";
+
+export interface Space {
+  id: string;
+  number: number | null;
+  level: Level;
+  codes: string[];
+  raid: string | null;
+  total: number | null;
+  used: number | null;
+  full: boolean;
+}
+
+export interface Disk {
+  id: string;
+  name: string;
+  model: string;
+  ssd: boolean;
+  size: number | null;
+  temperature: number | null;
+  remaining_life: number | null;
+  level: Level;
+  codes: string[];
+  too_many_bad_sectors: boolean;
+  life_too_low: boolean;
+}
+
+export interface HardwareDetails {
+  level: Level;
+  model: string | null;
+  dsm_version: string | null;
+  temperature: number | null;
+  temperature_warning: boolean;
+  uptime_seconds: number | null;
+  cpu_percent: number | null;
+  memory_percent: number | null;
+  system_codes: string[];
+  volumes: Space[];
+  pools: Space[];
+  disks: Disk[];
+}
+
+export interface HardwareStatus extends PackageStatus {
+  stale: boolean;
+  read_at: number | null;
+  details: HardwareDetails | null;
+}
+
 export type Address =
   | { type: "lan"; host: string; port: number; insecure: boolean }
   | { type: "quickconnect"; id: string };
@@ -87,6 +136,7 @@ export interface NasStatus {
   checked_at: number | null;
   hyper_backup: PackageStatus;
   active_backup: PackageStatus;
+  hardware: HardwareStatus;
 }
 
 export interface Overview {

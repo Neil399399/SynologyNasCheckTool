@@ -2,7 +2,7 @@
 
 Check Synology Nas Status and backup in one web
 
-One web page showing the backup status of several Synology NAS: Hyper Backup and Active Backup for Business (ABB).
+One web page showing the backup status of several Synology NAS: Hyper Backup and Active Backup for Business (ABB). It also shows the state of each NAS itself: disks, storage pools, volumes, temperature, CPU and memory.
 
 - `server/`: Rust backend. Reads every NAS on a schedule, serves the API and the built web page. Also contains `probe`, a command line check of a single NAS.
 - `web/`: Next.js frontend in the style of [Hephaestus](https://github.com/Neil399399/Hephaestus).
@@ -44,7 +44,7 @@ Open "NAS connections" and add each NAS with its company, location, address, acc
 
 ### Other settings
 
-Overdue limits, the check interval and the listen address have defaults. To change them, copy `server/config.example.toml` to `server/config.toml`.
+Overdue limits, the volume limit, the check interval and the listen address have defaults. To change them, copy `server/config.example.toml` to `server/config.toml`.
 
 If your `config.toml` still has `[[nas]]` entries from the first version, they are imported at the first start, using the passwords in `.env`. After that you can delete those entries and `.env`. Limits per NAS no longer exist; use `[task_overdue_hours]`.
 
@@ -66,6 +66,13 @@ The worst tasks come first:
 - Hyper Backup reports times without a time zone. The server assumes the NAS is in the same time zone as itself.
 - If a NAS refuses the login, scheduled reads of it pause until you edit the connection, press "Check now" or restart, to avoid triggering auto block.
 - Backup results are kept in memory only; after a restart every NAS is read again.
+
+### NAS health
+
+- A disk, storage pool or volume is only "Healthy" if DSM reports a known healthy code. An unrecognized code shows as "Unknown" with its raw text.
+- Bad sectors over the limit, low remaining life and high temperature follow DSM's own judgement.
+- A volume needs attention when it is `volume_full_percent` full (default 90).
+- CPU and memory are the values at the moment of the last check, not an average.
 
 These are internal DSM APIs. The status codes come from community projects, not official documentation, and may change with a DSM upgrade.
 

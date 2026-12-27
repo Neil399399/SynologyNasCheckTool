@@ -3,6 +3,7 @@ export const siteConfig = {
   description: "Backup status of every Synology NAS in one place",
   nav: [
     { label: "backups", href: "/" },
+    { label: "nas_health", href: "/health" },
     { label: "nas_devices", href: "/nas" },
   ],
 };

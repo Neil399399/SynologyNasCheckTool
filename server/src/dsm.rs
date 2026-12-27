@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::quickconnect;
 
 /// login / logout only open and close the session; everything else is a query.
-const READ_ONLY_CALLS: [(&str, &str); 9] = [
+const READ_ONLY_CALLS: [(&str, &str); 12] = [
     ("SYNO.API.Info", "query"),
     ("SYNO.API.Auth", "login"),
     ("SYNO.API.Auth", "logout"),
@@ -21,6 +21,9 @@ const READ_ONLY_CALLS: [(&str, &str); 9] = [
     ("SYNO.ActiveBackup.Log", "list_result"),
     ("SYNO.ActiveBackup.Log", "list_result_detail"),
     ("SYNO.ActiveBackup.Overview", "list_device_transfer_size"),
+    ("SYNO.Storage.CGI.Storage", "load_info"),
+    ("SYNO.DSM.Info", "getinfo"),
+    ("SYNO.Core.System.Utilization", "get"),
 ];
 
 const SESSION: &str = "BackupProbe";

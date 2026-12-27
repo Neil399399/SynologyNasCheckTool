@@ -35,6 +35,11 @@ const NAV_ICONS: Record<string, ReactNode> = {
       <path d="m9 12 2 2 4-4" />
     </svg>
   ),
+  "/health": (
+    <svg {...stroke({})}>
+      <path d="M22 12h-4l-3 8L9 4l-3 8H2" />
+    </svg>
+  ),
   "/nas": (
     <svg {...stroke({})}>
       <rect height="8" rx="2" width="20" x="2" y="3" />

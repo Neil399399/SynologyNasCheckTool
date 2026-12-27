@@ -38,3 +38,17 @@ export function dsmUrl(address: Address) {
 
   return `https://${host}:${address.port}`;
 }
+
+/** Decimal units would not match DSM, which shows 1 TB as 1024 GB. */
+export function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let value = bytes;
+  let unit = 0;
+
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+
+  return `${value.toFixed(value < 100 && unit > 0 ? 1 : 0)} ${units[unit]}`;
+}
