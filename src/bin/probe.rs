@@ -79,7 +79,12 @@ async fn probe(args: &Args) -> Result<Report> {
     let input = |e: std::io::Error| Error::Other(format!("無法讀取輸入：{e}"));
     let password = match std::env::var("NAS_PASSWORD") {
         Ok(password) if !password.is_empty() => password,
-        _ => rpassword::prompt_password("DSM 密碼：").map_err(input)?,
+        _ => {
+            // 提示文字由標準輸出印，rpassword 直接寫主控台時中文在 Windows 會變亂碼。
+            print!("DSM 密碼：");
+            std::io::stdout().flush().map_err(input)?;
+            rpassword::read_password().map_err(input)?
+        }
     };
     let mut otp = None;
     if args.otp {

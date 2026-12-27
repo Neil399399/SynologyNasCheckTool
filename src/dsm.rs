@@ -282,6 +282,9 @@ fn chain(error: &dyn std::error::Error) -> String {
         text = format!("{text}: {inner}");
         source = inner.source();
     }
+    if text.contains("InvalidContentType") {
+        text.push_str("。這個連接埠可能是 HTTP，請改用 DSM 的 HTTPS 埠（預設 5001）");
+    }
     if text.to_lowercase().contains("certificate") {
         text.push_str("。憑證驗證失敗時，請用 --ca-file 指定憑證，或在信任的內網加上 --insecure");
     }
