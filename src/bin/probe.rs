@@ -11,14 +11,18 @@ use synology_nas_check::backup::{
     self, ActiveBackup, HyperBackupTask, Report, Section, abb_label, hyper_backup_label,
 };
 use synology_nas_check::dsm::{DsmClient, Error, Result, Tls};
+use synology_nas_check::quickconnect;
 use synology_nas_check::redact::redact;
 
 /// Read-only probe of NAS backup status. The password comes from NAS_PASSWORD or a prompt.
 #[derive(Parser)]
 struct Args {
     /// LAN address of the NAS
-    #[arg(long, env = "NAS_HOST")]
-    host: String,
+    #[arg(long, env = "NAS_HOST", required_unless_present = "quickconnect")]
+    host: Option<String>,
+    /// QuickConnect ID or link, used instead of --host. Traffic passes through Synology's servers
+    #[arg(long, value_name = "ID", conflicts_with_all = ["port", "ca_file", "insecure"])]
+    quickconnect: Option<String>,
     /// DSM HTTPS port
     #[arg(long, default_value_t = 5001)]
     port: u16,
@@ -64,20 +68,7 @@ async fn main() -> ExitCode {
 }
 
 async fn probe(args: &Args) -> Result<Report> {
-    let tls = if args.insecure {
-        eprintln!("Warning: the NAS certificate is not verified");
-        Tls::Insecure
-    } else if let Some(path) = &args.ca_file {
-        Tls::CaFile(std::fs::read(path).map_err(|e| {
-            Error::Other(format!(
-                "cannot read certificate file {}: {e}",
-                path.display()
-            ))
-        })?)
-    } else {
-        Tls::System
-    };
-    let mut client = DsmClient::connect(&args.host, args.port, tls).await?;
+    let mut client = connect(args).await?;
     let input = |e: std::io::Error| Error::Other(format!("cannot read input: {e}"));
     let password = match std::env::var("NAS_PASSWORD") {
         Ok(password) if !password.is_empty() => password,
@@ -97,6 +88,29 @@ async fn probe(args: &Args) -> Result<Report> {
         eprintln!("Logout failed (results are not affected): {error}");
     }
     Ok(report)
+}
+
+async fn connect(args: &Args) -> Result<DsmClient> {
+    if let Some(link) = &args.quickconnect {
+        let id = quickconnect::parse_id(link)?;
+        eprintln!("Connecting through QuickConnect: Synology's servers can see this traffic");
+        return DsmClient::connect_quickconnect(&id).await;
+    }
+    let tls = if args.insecure {
+        eprintln!("Warning: the NAS certificate is not verified");
+        Tls::Insecure
+    } else if let Some(path) = &args.ca_file {
+        Tls::CaFile(std::fs::read(path).map_err(|e| {
+            Error::Other(format!(
+                "cannot read certificate file {}: {e}",
+                path.display()
+            ))
+        })?)
+    } else {
+        Tls::System
+    };
+    let host = args.host.as_deref().unwrap_or_default();
+    DsmClient::connect(host, args.port, tls).await
 }
 
 fn save(report: &Report, path: &PathBuf) -> std::io::Result<()> {

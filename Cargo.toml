@@ -7,7 +7,7 @@ description = "Read-only backup status for Synology NAS"
 [dependencies]
 chrono = "0.4"
 clap = { version = "4", features = ["derive", "env"] }
-reqwest = { version = "0.13", features = ["form", "json"] }
+reqwest = { version = "0.13", features = ["cookies", "form", "json"] }
 rpassword = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

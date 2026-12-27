@@ -21,8 +21,21 @@ It prompts for the password. You can also set `NAS_HOST`, `NAS_USER` and `NAS_PA
 - **Self-signed certificate**: pass it with `--ca-file nas.pem`, or skip verification with `--insecure` on a trusted LAN.
 - **ABB history**: reads the last 90 days by default; change it with `--days`.
 
+### QuickConnect
+
+For a NAS that is not reachable over the LAN or a VPN, use its QuickConnect ID or link instead of `--host` and `--port`:
+
+```
+cargo run --bin probe -- --quickconnect https://quickconnect.to/ID --user ACCOUNT --json probe-nas2.json
+```
+
+The connection goes through Synology's QuickConnect portal. The portal decrypts HTTPS before forwarding it to the NAS, so Synology's servers can see the traffic, including the password.
+QuickConnect must be enabled on the NAS with DSM allowed as a QuickConnect application. The connection flow is undocumented and may change.
+
+### Safety
+
 The probe only sends the queries listed in `READ_ONLY_CALLS` in `src/dsm.rs`, plus login and logout, which DSM records in its log.
-It stops if the host resolves to a public address. It never retries a wrong password, to avoid triggering auto block.
+With `--host`, it stops if the host resolves to a public address. It never retries a wrong password, to avoid triggering auto block.
 
 `--json` masks passwords, tokens, accounts and device IPs but keeps task and device names, so review the file before sharing it.
 

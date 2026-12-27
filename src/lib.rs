@@ -2,4 +2,5 @@
 
 pub mod backup;
 pub mod dsm;
+pub mod quickconnect;
 pub mod redact;

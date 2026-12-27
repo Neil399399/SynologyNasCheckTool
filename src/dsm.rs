@@ -8,6 +8,8 @@ use reqwest::{Certificate, Client, redirect};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::quickconnect;
+
 /// login / logout only open and close the session; everything else is a query.
 const READ_ONLY_CALLS: [(&str, &str); 9] = [
     ("SYNO.API.Info", "query"),
@@ -79,6 +81,8 @@ pub struct DsmClient {
     http: Client,
     base_url: String,
     apis: HashMap<String, ApiInfo>,
+    /// Sent as Origin and Referer; the QuickConnect portal expects them.
+    origin: Option<String>,
     sid: Option<String>,
     token: Option<String>,
 }
@@ -118,31 +122,36 @@ impl DsmClient {
         } else {
             host.to_string()
         };
-        Self::build(builder, format!("https://{url_host}:{port}"))
+        Ok(Self::new(
+            build_http(builder)?,
+            format!("https://{url_host}:{port}"),
+        ))
+    }
+
+    /// Connects through Synology's QuickConnect portal. Certificates are always verified.
+    pub async fn connect_quickconnect(id: &str) -> Result<Self> {
+        let http = build_http(Client::builder())?;
+        let origin = quickconnect::open(&http, id).await?;
+        let mut client = Self::new(http, origin.clone());
+        client.origin = Some(origin);
+        Ok(client)
     }
 
     /// Unencrypted client, only for tests against a local fake NAS.
     #[doc(hidden)]
     pub fn for_test(base_url: String) -> Result<Self> {
-        Self::build(Client::builder(), base_url)
+        Ok(Self::new(build_http(Client::builder())?, base_url))
     }
 
-    fn build(builder: reqwest::ClientBuilder, base_url: String) -> Result<Self> {
-        // No system proxy and no redirects, so credentials only ever go to the NAS.
-        let http = builder
-            .no_proxy()
-            .redirect(redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .build()
-            .map_err(|e| Error::Other(format!("cannot build the HTTP client: {}", chain(&e))))?;
-        Ok(Self {
+    fn new(http: Client, base_url: String) -> Self {
+        Self {
             http,
             base_url,
             apis: HashMap::new(),
+            origin: None,
             sid: None,
             token: None,
-        })
+        }
     }
 
     async fn request(
@@ -170,6 +179,9 @@ impl DsmClient {
             .form(&form);
         if let Some(token) = &self.token {
             request = request.header("X-SYNO-TOKEN", token);
+        }
+        if let Some(origin) = &self.origin {
+            request = request.header("Origin", origin).header("Referer", origin);
         }
         let response = request
             .send()
@@ -278,8 +290,20 @@ impl DsmClient {
     }
 }
 
+fn build_http(builder: reqwest::ClientBuilder) -> Result<Client> {
+    // No system proxy and no redirects, so credentials only go to the chosen address.
+    builder
+        .no_proxy()
+        .redirect(redirect::Policy::none())
+        .cookie_store(true)
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| Error::Other(format!("cannot build the HTTP client: {}", chain(&e))))
+}
+
 /// Includes the error's causes; otherwise a certificate error only says "error sending request".
-fn chain(error: &dyn std::error::Error) -> String {
+pub(crate) fn chain(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
     while let Some(inner) = source {
