@@ -69,6 +69,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         .route("/backups", get(backups))
         .route("/refresh", post(refresh))
         .route("/connections", post(add_connection))
+        .route("/connections/batch", post(add_connections))
         .route(
             "/connections/{id}",
             put(update_connection).delete(remove_connection),
@@ -132,6 +133,10 @@ fn change(
     match apply(collector) {
         Ok(()) => ok(Value::Null).into_response(),
         Err(Refusal::Invalid(key)) => fail(StatusCode::BAD_REQUEST, key),
+        Err(Refusal::Rows(rows)) => {
+            let body = json!({"code": 400, "msg": "rows_invalid", "data": rows});
+            (StatusCode::BAD_REQUEST, Json(body)).into_response()
+        }
         Err(Refusal::NotFound) => fail(StatusCode::NOT_FOUND, "not_found"),
         Err(Refusal::Storage(error)) => {
             tracing::error!("{error}");
@@ -145,6 +150,13 @@ async fn add_connection(
     Json(input): Json<Input>,
 ) -> Response {
     change(&collector, |collector| collector.add(input))
+}
+
+async fn add_connections(
+    State(collector): State<Arc<Collector>>,
+    Json(inputs): Json<Vec<Input>>,
+) -> Response {
+    change(&collector, |collector| collector.add_all(inputs))
 }
 
 async fn update_connection(

@@ -34,6 +34,8 @@ Open http://127.0.0.1:8091. **There is no login yet**, so the server only listen
 
 Open "NAS connections" and add each NAS with its company, location, address, account and password. It is read right after saving.
 
+To add many at once, use "Add several" and paste rows copied from a spreadsheet, with the columns company, location, address, account and password. If a row is refused, none are added until it is corrected.
+
 - **Account**: the Hyper Backup API only answers members of the administrators group. Use a dedicated account that is denied access to all shared folders. Accounts with 2-step verification do not work, because nobody is there to type the code.
 - **QuickConnect**: for a NAS you cannot reach over the LAN or a VPN. Synology's portal decrypts HTTPS before forwarding it, so its servers can see the traffic, including the password.
 - **LAN / VPN**: needs the DSM HTTPS port (default 5001).

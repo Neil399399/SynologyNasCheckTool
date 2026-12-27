@@ -6,12 +6,28 @@ import { ConnectionInput, Overview } from "@/types/backup";
 const OVERVIEW_KEY = ["overview"];
 
 /** An answer of the server; `message` is a key under `errors` in the translations. */
-class ApiError extends Error {}
+class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly data?: unknown,
+  ) {
+    super(message);
+  }
+}
 
 export function errorKey(error: Error): string {
   if (!(error instanceof ApiError)) return "no_answer";
 
   return i18n.exists(`errors.${error.message}`) ? error.message : "other";
+}
+
+/** Refused rows of a batch: row index to key under `errors`. */
+export function rowErrors(error: Error): Record<number, string> {
+  if (!(error instanceof ApiError) || error.message !== "rows_invalid")
+    return {};
+  const rows = error.data as { row: number; error: string }[];
+
+  return Object.fromEntries(rows.map(({ row, error }) => [row, error]));
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -24,7 +40,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const body = await response.json().catch(() => null);
 
   if (body?.code !== 200) {
-    throw new ApiError(body?.msg ?? `HTTP ${response.status}`);
+    throw new ApiError(body?.msg ?? `HTTP ${response.status}`, body?.data);
   }
 
   return body.data;
@@ -92,6 +108,21 @@ export function useDeleteConnection() {
   return useMutation({
     mutationFn: (id: number) =>
       request<null>(`/api/v1/connections/${id}`, { method: "DELETE" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: OVERVIEW_KEY }),
+  });
+}
+
+/** Adds all of them or, if any is refused, none. */
+export function useAddConnections() {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationFn: (inputs: ConnectionInput[]) =>
+      request<null>("/api/v1/connections/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(inputs),
+      }),
     onSuccess: () => client.invalidateQueries({ queryKey: OVERVIEW_KEY }),
   });
 }

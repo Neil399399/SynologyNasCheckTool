@@ -12,6 +12,7 @@ import {
 import React from "react";
 import { useTranslation } from "react-i18next";
 
+import { BatchModal } from "@/components/batch-modal";
 import { ConnectionModal } from "@/components/connection-modal";
 import { DeleteConnectionModal } from "@/components/delete-connection-modal";
 import { DsmLink } from "@/components/dsm-link";
@@ -47,7 +48,9 @@ const COLUMNS = [
 ] as const;
 
 type Column = (typeof COLUMNS)[number];
-type Dialog = { type: "edit" | "delete"; nas: NasStatus } | { type: "add" };
+type Dialog =
+  | { type: "edit" | "delete"; nas: NasStatus }
+  | { type: "add" | "batch" };
 
 function addressText({ address }: NasStatus) {
   return address.type === "lan"
@@ -231,6 +234,15 @@ function Connections({ data }: { data: Overview }) {
         <RefreshButton data={data} secondary={data.can_edit} />
         {data.can_edit && (
           <button
+            className="flex h-10 shrink-0 items-center rounded-[10px] border border-divider bg-background px-4 text-[13.5px] font-semibold text-default-700 hover:bg-default-100"
+            type="button"
+            onClick={() => setDialog({ type: "batch" })}
+          >
+            {t("batch_add")}
+          </button>
+        )}
+        {data.can_edit && (
+          <button
             className="flex h-10 shrink-0 items-center rounded-[10px] bg-primary px-4 text-[13.5px] font-semibold text-white hover:bg-primary-600"
             type="button"
             onClick={() => setDialog({ type: "add" })}
@@ -310,6 +322,7 @@ function Connections({ data }: { data: Overview }) {
           onClose={close}
         />
       )}
+      {dialog?.type === "batch" && <BatchModal onClose={close} />}
       {dialog?.type === "delete" && (
         <DeleteConnectionModal nas={dialog.nas} onClose={close} />
       )}

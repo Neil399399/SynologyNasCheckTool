@@ -11,7 +11,7 @@ use tokio::task::AbortHandle;
 
 use crate::backup::{self, ActiveBackup, HyperBackupTask, Report, Section};
 use crate::config::Config;
-use crate::connections::{self, Address, Connection, Input, Refusal, Store};
+use crate::connections::{self, Address, Connection, Input, Refusal, RowError, Store};
 use crate::dsm::{Error, Result};
 use crate::hardware::{self, Details, Hardware};
 use crate::status::{self, Context, Task};
@@ -184,16 +184,48 @@ impl Collector {
     }
 
     pub fn add(self: &Arc<Self>, input: Input) -> std::result::Result<(), Refusal> {
+        self.add_all(vec![input]).map_err(|refusal| match refusal {
+            Refusal::Rows(rows) if rows.len() == 1 => Refusal::Invalid(rows[0].error),
+            other => other,
+        })
+    }
+
+    /// Adds all of them or, if any is refused, none.
+    pub fn add_all(self: &Arc<Self>, inputs: Vec<Input>) -> std::result::Result<(), Refusal> {
         let mut entries = self.lock();
-        let id = entries.keys().last().map_or(1, |id| id + 1);
-        self.put(&mut entries, Connection::from_input(input, id, None)?)
+        let first_id = entries.keys().last().map_or(1, |id| id + 1);
+        let mut added: Vec<Connection> = Vec::new();
+        let mut errors = Vec::new();
+        for (row, input) in inputs.into_iter().enumerate() {
+            let error = match Connection::from_input(input, first_id + row as u64, None) {
+                Ok(connection) => {
+                    let others = entries.values().map(|entry| &entry.connection);
+                    if !is_used(&connection, others.chain(&added)) {
+                        added.push(connection);
+                        continue;
+                    }
+                    "address_used"
+                }
+                Err(Refusal::Invalid(error)) => error,
+                Err(other) => return Err(other),
+            };
+            errors.push(RowError { row, error });
+        }
+        if !errors.is_empty() {
+            return Err(Refusal::Rows(errors));
+        }
+        self.put(&mut entries, added)
     }
 
     pub fn update(self: &Arc<Self>, id: u64, input: Input) -> std::result::Result<(), Refusal> {
         let mut entries = self.lock();
         let old = &entries.get(&id).ok_or(Refusal::NotFound)?.connection;
         let connection = Connection::from_input(input, id, Some(old))?;
-        self.put(&mut entries, connection)
+        let others = entries.values().map(|entry| &entry.connection);
+        if is_used(&connection, others) {
+            return Err(Refusal::Invalid("address_used"));
+        }
+        self.put(&mut entries, vec![connection])
     }
 
     pub fn remove(&self, id: u64) -> std::result::Result<(), Refusal> {
@@ -210,26 +242,23 @@ impl Collector {
         Ok(())
     }
 
-    /// Saves first: a change that cannot be stored is not applied either.
+    /// Adds or replaces connections. Saves first: a change that cannot be stored is
+    /// not applied either.
     fn put(
         self: &Arc<Self>,
         entries: &mut BTreeMap<u64, Arc<Entry>>,
-        connection: Connection,
+        changed: Vec<Connection>,
     ) -> std::result::Result<(), Refusal> {
-        let others = entries.values().map(|entry| &entry.connection);
-        let mut all: Vec<_> = others.filter(|c| c.id != connection.id).cloned().collect();
-        if all
-            .iter()
-            .any(|c| c.address.same_target(&connection.address))
-        {
-            return Err(Refusal::Invalid("address_used"));
-        }
-        all.push(connection.clone());
-        all.sort_by_key(|c| c.id);
+        let current = entries.values().map(|entry| &entry.connection);
+        let mut all: BTreeMap<u64, &Connection> = current.map(|c| (c.id, c)).collect();
+        all.extend(changed.iter().map(|c| (c.id, c)));
+        let all: Vec<_> = all.into_values().cloned().collect();
         self.save(&all)?;
-        let entry = self.watch(connection);
-        if let Some(old) = entries.insert(entry.connection.id, entry) {
-            old.stop();
+        for connection in changed {
+            let entry = self.watch(connection);
+            if let Some(old) = entries.insert(entry.connection.id, entry) {
+                old.stop();
+            }
         }
         Ok(())
     }
@@ -284,6 +313,11 @@ impl Collector {
     fn lock(&self) -> MutexGuard<'_, BTreeMap<u64, Arc<Entry>>> {
         self.entries.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+/// Whether another connection already points to the same NAS.
+fn is_used<'a>(connection: &Connection, mut others: impl Iterator<Item = &'a Connection>) -> bool {
+    others.any(|other| other.id != connection.id && other.address.same_target(&connection.address))
 }
 
 async fn run(entry: Arc<Entry>, interval: Duration, history_days: u32) {
@@ -540,6 +574,27 @@ mod tests {
         collector.update(1, nas(rename)).unwrap();
         collector.remove(2).unwrap();
         assert_eq!(collector.remove(2), Err(Refusal::NotFound));
+
+        // One bad row, or the same address twice, and nothing is added.
+        let batch = |ports: &[u16]| {
+            ports
+                .iter()
+                .map(|port| nas(json!({"port": port})))
+                .collect()
+        };
+        let row = |row, error| RowError { row, error };
+        assert_eq!(
+            collector.add_all(batch(&[3, 1, 4, 3])),
+            Err(Refusal::Rows(vec![
+                row(1, "address_used"),
+                row(3, "address_used")
+            ]))
+        );
+        assert_eq!(start().overview(NOW).nas.len(), 1);
+        collector.add_all(batch(&[3, 4])).unwrap();
+        assert_eq!(start().overview(NOW).nas.len(), 3);
+        collector.remove(2).unwrap();
+        collector.remove(3).unwrap();
 
         let view = start().overview(NOW);
         assert_eq!(view.nas.len(), 1);

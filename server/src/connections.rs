@@ -80,11 +80,19 @@ enum Kind {
     Quickconnect,
 }
 
+#[derive(Debug, PartialEq, Serialize)]
+pub struct RowError {
+    pub row: usize,
+    pub error: &'static str,
+}
+
 /// Why a change was refused. The web page translates these keys.
 #[derive(Debug, PartialEq)]
 pub enum Refusal {
     Invalid(&'static str),
     NotFound,
+    /// Rows of a batch that were refused. Nothing of the batch was added.
+    Rows(Vec<RowError>),
     /// The change was valid but could not be saved.
     Storage(String),
 }
