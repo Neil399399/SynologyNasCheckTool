@@ -1,23 +1,29 @@
 //! Serves the backup status API and the built dashboard.
 
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use axum::extract::State;
-use axum::routing::{get, post};
+use axum::extract::{Path, Request, State};
+use axum::http::uri::Authority;
+use axum::http::{StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::Utc;
 use serde::Serialize;
 use serde_json::{Value, json};
 use synology_nas_check::collector::Collector;
 use synology_nas_check::config::Config;
+use synology_nas_check::connections::{Input, Refusal};
 use tower_http::services::ServeDir;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    // A broken .env would otherwise only show up as missing passwords.
+    // Only the import of old [[nas]] entries still needs passwords from here.
     let dotenv = dotenvy::dotenv();
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
@@ -59,17 +65,42 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .map_err(|e| format!("cannot listen on {listen}: {e}"))?;
-    let collector = Arc::new(Collector::new(config));
-    collector.start();
+    let api = Router::new()
+        .route("/backups", get(backups))
+        .route("/refresh", post(refresh))
+        .route("/connections", post(add_connection))
+        .route(
+            "/connections/{id}",
+            put(update_connection).delete(remove_connection),
+        )
+        .layer(middleware::from_fn(check_host))
+        .with_state(Collector::start(config)?);
     let app = Router::new()
         .route("/healthz", get(async || Json(json!({"healthz": "ok"}))))
-        .route("/api/v1/backups", get(backups))
-        .route("/api/v1/refresh", post(refresh))
-        .fallback_service(ServeDir::new(web_dir))
-        .with_state(collector);
+        .nest("/api/v1", api)
+        .fallback_service(ServeDir::new(web_dir));
     tracing::info!("listening on http://{listen}");
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+/// Stops DNS rebinding: a website whose name suddenly points to this computer could
+/// otherwise use the API from the visitor's browser.
+async fn check_host(request: Request, next: Next) -> Response {
+    let host = request.headers().get(header::HOST);
+    let allowed = host
+        .and_then(|host| host.to_str().ok())
+        .and_then(|host| host.parse::<Authority>().ok())
+        .is_some_and(|host| {
+            let host = host.host();
+            let ip = host.trim_start_matches('[').trim_end_matches(']');
+            host == "localhost" || ip.parse::<IpAddr>().is_ok()
+        });
+    if allowed {
+        next.run(request).await
+    } else {
+        fail(StatusCode::FORBIDDEN, "host_not_allowed")
+    }
 }
 
 /// Same envelope as the Hephaestus API.
@@ -84,4 +115,49 @@ async fn backups(State(collector): State<Arc<Collector>>) -> Json<Value> {
 async fn refresh(State(collector): State<Arc<Collector>>) -> Json<Value> {
     collector.refresh();
     ok(Value::Null)
+}
+
+fn fail(status: StatusCode, key: &str) -> Response {
+    let body = json!({"code": status.as_u16(), "msg": key});
+    (status, Json(body)).into_response()
+}
+
+fn change(
+    collector: &Arc<Collector>,
+    apply: impl FnOnce(&Arc<Collector>) -> Result<(), Refusal>,
+) -> Response {
+    if !collector.config().can_edit() {
+        return fail(StatusCode::FORBIDDEN, "edit_disabled");
+    }
+    match apply(collector) {
+        Ok(()) => ok(Value::Null).into_response(),
+        Err(Refusal::Invalid(key)) => fail(StatusCode::BAD_REQUEST, key),
+        Err(Refusal::NotFound) => fail(StatusCode::NOT_FOUND, "not_found"),
+        Err(Refusal::Storage(error)) => {
+            tracing::error!("{error}");
+            fail(StatusCode::INTERNAL_SERVER_ERROR, "save_failed")
+        }
+    }
+}
+
+async fn add_connection(
+    State(collector): State<Arc<Collector>>,
+    Json(input): Json<Input>,
+) -> Response {
+    change(&collector, |collector| collector.add(input))
+}
+
+async fn update_connection(
+    State(collector): State<Arc<Collector>>,
+    Path(id): Path<u64>,
+    Json(input): Json<Input>,
+) -> Response {
+    change(&collector, |collector| collector.update(id, input))
+}
+
+async fn remove_connection(
+    State(collector): State<Arc<Collector>>,
+    Path(id): Path<u64>,
+) -> Response {
+    change(&collector, |collector| collector.remove(id))
 }

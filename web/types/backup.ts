@@ -31,7 +31,8 @@ export interface BackupDevice {
 
 export interface BackupTask {
   id: string;
-  nas: string;
+  company: string;
+  location: string;
   source: "hyper_backup" | "active_backup";
   name: string;
   kind: string | null;
@@ -55,10 +56,29 @@ export interface PackageStatus {
   warnings: string[];
 }
 
-export interface NasStatus {
-  name: string;
+export type Address =
+  | { type: "lan"; host: string; port: number; insecure: boolean }
+  | { type: "quickconnect"; id: string };
+
+/** Sent to add or change a connection. The server never sends a password back. */
+export interface ConnectionInput {
+  company: string;
+  location: string;
+  type: Address["type"];
   address: string;
-  via_quickconnect: boolean;
+  port: number;
+  insecure: boolean;
+  user: string;
+  /** Empty keeps the stored password. */
+  password: string;
+}
+
+export interface NasStatus {
+  id: number;
+  company: string;
+  location: string;
+  address: Address;
+  user: string;
   state: "ok" | "partial" | "unreachable" | "pending";
   collecting: boolean;
   login_rejected: boolean;
@@ -71,6 +91,7 @@ export interface NasStatus {
 export interface Overview {
   generated_at: number;
   interval_minutes: number;
+  can_edit: boolean;
   nas: NasStatus[];
   tasks: BackupTask[];
 }

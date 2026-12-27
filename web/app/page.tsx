@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React from "react";
 import { useTranslation } from "react-i18next";
 
@@ -7,25 +8,19 @@ import { BackupTable } from "@/components/backup-table";
 import { Notice } from "@/components/notice";
 import { OverviewGate } from "@/components/overview-gate";
 import { StatCard } from "@/components/stat-card";
-import { isAbnormal, needsAttention } from "@/lib/health";
+import { siteLabel } from "@/lib/format";
+import { isAbnormal, nasProblems, needsAttention } from "@/lib/health";
 import { NasStatus, Overview } from "@/types/backup";
 
 function NasProblem({ nas }: { nas: NasStatus }) {
   const { t } = useTranslation();
-  const packages = [nas.hyper_backup, nas.active_backup];
-  const reasons = [
-    nas.error,
-    nas.login_rejected && t("login_rejected"),
-    // Package details are old news while the whole NAS is unreachable.
-    ...(nas.error ? [] : packages.flatMap((p) => [p.error, ...p.warnings])),
-  ].filter(Boolean);
 
   return (
     <Notice
-      title={`${nas.name} · ${t(`nas_state.${nas.state}`)}`}
+      title={`${siteLabel(nas)} · ${t(`nas_state.${nas.state}`)}`}
       tone={nas.state === "unreachable" ? "red" : "amber"}
     >
-      {reasons.map((reason, index) => (
+      {nasProblems(nas, t).map((reason, index) => (
         <div key={index}>{reason}</div>
       ))}
     </Notice>
@@ -43,6 +38,20 @@ function Dashboard({ data }: { data: Overview }) {
   const problems = data.nas.filter(
     (nas) => nas.state === "unreachable" || nas.state === "partial",
   );
+
+  if (data.nas.length === 0) {
+    return (
+      <div className="flex flex-col items-center gap-4 rounded-2xl border border-divider bg-background px-6 py-16 text-center">
+        <p className="text-sm text-default-500">{t("no_connections")}</p>
+        <Link
+          className="flex h-10 items-center rounded-[10px] bg-primary px-4 text-[13.5px] font-semibold text-white hover:bg-primary-600"
+          href="/nas"
+        >
+          {t("go_to_connections")}
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -73,7 +82,7 @@ function Dashboard({ data }: { data: Overview }) {
         />
       </div>
       {problems.map((nas) => (
-        <NasProblem key={nas.name} nas={nas} />
+        <NasProblem key={nas.id} nas={nas} />
       ))}
       <BackupTable data={data} />
     </>

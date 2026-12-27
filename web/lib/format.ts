@@ -21,3 +21,7 @@ export function formatRelative(
 
   return format.format(Math.round(minutes / 1440), "day");
 }
+
+export function siteLabel(site: { company: string; location: string }) {
+  return [site.company, site.location].filter(Boolean).join(" · ");
+}

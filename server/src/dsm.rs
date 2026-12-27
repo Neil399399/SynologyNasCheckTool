@@ -315,7 +315,7 @@ pub(crate) fn chain(error: &dyn std::error::Error) -> String {
     }
     if text.to_lowercase().contains("certificate") {
         text.push_str(
-            ". If certificate verification failed, pass --ca-file, or --insecure on a trusted LAN",
+            ". If certificate verification failed, accept the untrusted certificate (probe: --insecure or --ca-file), but only on a trusted LAN",
         );
     }
     text

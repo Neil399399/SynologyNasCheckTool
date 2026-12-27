@@ -1,6 +1,7 @@
 target/
 .env
 config.toml
+/server/data/
 probe-*.json
 *.pem
 node_modules/

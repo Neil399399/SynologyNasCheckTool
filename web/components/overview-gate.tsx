@@ -38,15 +38,26 @@ export function OverviewGate({
   );
 }
 
-export function RefreshButton({ data }: { data: Overview }) {
+interface RefreshButtonProps {
+  data: Overview;
+  /** Quieter look, for pages with another main action. */
+  secondary?: boolean;
+}
+
+export function RefreshButton({ data, secondary }: RefreshButtonProps) {
   const { t } = useTranslation();
   const refresh = useRefresh();
   const busy = refresh.isPending || data.nas.some((nas) => nas.collecting);
 
   return (
     <button
-      className="ml-auto flex h-10 shrink-0 items-center rounded-[10px] bg-primary px-4 text-[13.5px] font-semibold text-white hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-60"
-      disabled={busy}
+      className={[
+        "ml-auto flex h-10 shrink-0 items-center rounded-[10px] px-4 text-[13.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-60",
+        secondary
+          ? "border border-divider bg-background text-default-700 hover:bg-default-100"
+          : "bg-primary text-white hover:bg-primary-600",
+      ].join(" ")}
+      disabled={busy || data.nas.length === 0}
       type="button"
       onClick={() => refresh.mutate()}
     >

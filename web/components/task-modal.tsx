@@ -15,7 +15,7 @@ import { HealthBadges } from "./backup-table";
 import { StatusBadge } from "./status-badge";
 import { modalFooterClass } from "./tableStyles";
 
-import { formatRelative, formatTime } from "@/lib/format";
+import { formatRelative, formatTime, siteLabel } from "@/lib/format";
 import { OUTCOME_TONE } from "@/lib/health";
 import { BackupTask } from "@/types/backup";
 
@@ -67,7 +67,7 @@ export function TaskModal({ task, now, onClose }: TaskModalProps) {
                   {task.name}
                 </div>
                 <div className="text-[12.5px] font-normal text-default-500">
-                  {task.nas} · {t(task.source)}
+                  {siteLabel(task)} · {t(task.source)}
                   {task.kind && ` · ${t(`kind.${task.kind}`)}`}
                 </div>
               </div>

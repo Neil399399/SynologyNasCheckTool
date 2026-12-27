@@ -13,21 +13,7 @@ The server only reads. It never starts, stops or changes a backup.
 
 Requires the current stable [Rust](https://rustup.rs), Node.js 20+ and Yarn.
 
-### 1. Configure
-
-```
-cd server
-cp config.example.toml config.toml
-cp .env.example .env
-```
-
-List your NAS in `config.toml` and put the passwords in `.env`. Both files are ignored by git. Remove the example entries you do not use.
-
-- **Account**: the Hyper Backup API only answers members of the administrators group. Use a dedicated account that is denied access to all shared folders. Accounts with 2-step verification do not work, because nobody is there to type the code.
-- **Port**: must be the DSM HTTPS port (default 5001).
-- **QuickConnect**: use `quickconnect` instead of `host` for a NAS you cannot reach over the LAN or a VPN. Synology's portal decrypts HTTPS before forwarding it, so its servers can see the traffic, including the password.
-
-### 2. Build the web page
+### 1. Build the web page
 
 ```
 cd web
@@ -35,14 +21,32 @@ yarn install
 yarn build
 ```
 
-### 3. Run
+### 2. Run
 
 ```
 cd server
 cargo run --release
 ```
 
-Open http://127.0.0.1:8091. **There is no login yet**, so the server only listens on this computer unless you change `listen`.
+Open http://127.0.0.1:8091. **There is no login yet**, so the server only listens on this computer. If you change `listen` to another address, connections can be viewed but not changed.
+
+### 3. Add your NAS
+
+Open "NAS connections" and add each NAS with its company, location, address, account and password. It is read right after saving.
+
+- **Account**: the Hyper Backup API only answers members of the administrators group. Use a dedicated account that is denied access to all shared folders. Accounts with 2-step verification do not work, because nobody is there to type the code.
+- **QuickConnect**: for a NAS you cannot reach over the LAN or a VPN. Synology's portal decrypts HTTPS before forwarding it, so its servers can see the traffic, including the password.
+- **LAN / VPN**: needs the DSM HTTPS port (default 5001).
+
+### Where connections are stored
+
+`server/data/connections.json` holds the connections with encrypted passwords, `server/data/secret.key` the key. Both are ignored by git. The encryption protects a leaked `connections.json`; anyone who can read the whole `data` folder can decrypt the passwords, so keep it private. Back up both files together, one is useless without the other.
+
+### Other settings
+
+Overdue limits, the check interval and the listen address have defaults. To change them, copy `server/config.example.toml` to `server/config.toml`.
+
+If your `config.toml` still has `[[nas]]` entries from the first version, they are imported at the first start, using the passwords in `.env`. After that you can delete those entries and `.env`. Limits per NAS no longer exist; use `[task_overdue_hours]`.
 
 ## How the status is decided
 
@@ -60,8 +64,8 @@ The worst tasks come first:
 
 - Tasks without a next run time (started by hand or by an event) use the `manual` limit, the others `scheduled`. Single tasks can have their own limit.
 - Hyper Backup reports times without a time zone. The server assumes the NAS is in the same time zone as itself.
-- If a NAS refuses the login, scheduled reads of it pause until you press "Check now" or restart, to avoid triggering auto block.
-- Results are kept in memory only; after a restart every NAS is read again.
+- If a NAS refuses the login, scheduled reads of it pause until you edit the connection, press "Check now" or restart, to avoid triggering auto block.
+- Backup results are kept in memory only; after a restart every NAS is read again.
 
 These are internal DSM APIs. The status codes come from community projects, not official documentation, and may change with a DSM upgrade.
 

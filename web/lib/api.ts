@@ -1,8 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { Overview } from "@/types/backup";
+import i18n from "@/app/i18n";
+import { ConnectionInput, Overview } from "@/types/backup";
 
 const OVERVIEW_KEY = ["overview"];
+
+/** An answer of the server; `message` is a key under `errors` in the translations. */
+class ApiError extends Error {}
+
+export function errorKey(error: Error): string {
+  if (!(error instanceof ApiError)) return "no_answer";
+
+  return i18n.exists(`errors.${error.message}`) ? error.message : "other";
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -11,10 +21,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     signal: AbortSignal.timeout(15_000),
   });
 
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const body = await response.json();
+  const body = await response.json().catch(() => null);
 
-  if (body.code !== 200) throw new Error(body.msg);
+  if (body?.code !== 200) {
+    throw new ApiError(body?.msg ?? `HTTP ${response.status}`);
+  }
 
   return body.data;
 }
@@ -51,5 +62,32 @@ export function useRefresh() {
   return useMutation({
     mutationFn: () => request<null>("/api/v1/refresh", { method: "POST" }),
     onSettled: () => client.invalidateQueries({ queryKey: OVERVIEW_KEY }),
+  });
+}
+
+export function useSaveConnection() {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: number; input: ConnectionInput }) =>
+      request<null>(
+        id === undefined ? "/api/v1/connections" : `/api/v1/connections/${id}`,
+        {
+          method: id === undefined ? "POST" : "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input),
+        },
+      ),
+    onSuccess: () => client.invalidateQueries({ queryKey: OVERVIEW_KEY }),
+  });
+}
+
+export function useDeleteConnection() {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: number) =>
+      request<null>(`/api/v1/connections/${id}`, { method: "DELETE" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: OVERVIEW_KEY }),
   });
 }

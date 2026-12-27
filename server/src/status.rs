@@ -7,7 +7,8 @@ use serde_json::Value;
 use crate::backup::{
     AbbTask, ActiveBackup, HyperBackupTask, Outcome, abb_outcome, hyper_backup_outcome,
 };
-use crate::config::Nas;
+use crate::config::Config;
+use crate::connections::Connection;
 use crate::redact::redact;
 
 /// Worst first; the dashboard sorts by this order.
@@ -28,7 +29,8 @@ pub enum Health {
 #[derive(Debug, Serialize)]
 pub struct Task {
     pub id: String,
-    pub nas: String,
+    pub company: String,
+    pub location: String,
     pub source: &'static str,
     pub name: String,
     pub kind: Option<&'static str>,
@@ -72,28 +74,37 @@ struct Facts {
     messages: Vec<String>,
 }
 
-pub fn hyper_backup_tasks(
-    nas: &Nas,
-    tasks: &[HyperBackupTask],
-    stale: bool,
-    now: i64,
-) -> Vec<Task> {
+/// Where the tasks come from and how to judge them.
+pub struct Context<'a> {
+    pub config: &'a Config,
+    pub connection: &'a Connection,
+    pub stale: bool,
+    pub now: i64,
+}
+
+pub fn hyper_backup_tasks(context: &Context, tasks: &[HyperBackupTask]) -> Vec<Task> {
     tasks
         .iter()
-        .map(|task| build(nas, hyper_backup_facts(task), stale, now))
+        .map(|task| build(context, hyper_backup_facts(task)))
         .collect()
 }
 
-pub fn active_backup_tasks(nas: &Nas, abb: &ActiveBackup, stale: bool, now: i64) -> Vec<Task> {
+pub fn active_backup_tasks(context: &Context, abb: &ActiveBackup) -> Vec<Task> {
     abb.tasks
         .iter()
-        .map(|task| build(nas, abb_facts(task, abb.history_complete), stale, now))
+        .map(|task| build(context, abb_facts(task, abb.history_complete)))
         .collect()
 }
 
-fn build(nas: &Nas, facts: Facts, stale: bool, now: i64) -> Task {
+fn build(context: &Context, facts: Facts) -> Task {
+    let Context {
+        config,
+        connection,
+        stale,
+        now,
+    } = *context;
     let scheduled = facts.next_run.is_some();
-    let limit = nas.overdue_limit(&facts.name, scheduled);
+    let limit = config.overdue_limit(&facts.name, scheduled);
     let overdue = match facts.last_success {
         Some(time) => now - time > i64::from(limit) * 3600,
         None => facts.last_success_known,
@@ -123,8 +134,9 @@ fn build(nas: &Nas, facts: Facts, stale: bool, now: i64) -> Task {
         health = Health::Stale;
     }
     Task {
-        id: format!("{}/{}/{}", nas.name, facts.source, facts.id),
-        nas: nas.name.clone(),
+        id: format!("{}/{}/{}", connection.id, facts.source, facts.id),
+        company: connection.company.clone(),
+        location: connection.location.clone(),
         source: facts.source,
         name: facts.name,
         kind: facts.kind,
@@ -266,16 +278,20 @@ fn text(value: &Value) -> String {
 mod tests {
     use super::*;
     use crate::backup::AbbDevice;
+    use crate::connections::tests::connection;
     use serde_json::json;
 
     const NOW: i64 = 1_798_300_000;
     const HOUR: i64 = 3600;
 
-    fn nas() -> Nas {
-        Nas {
-            name: "A".into(),
-            ..Nas::default()
-        }
+    fn abb_tasks(abb: &ActiveBackup, stale: bool) -> Vec<Task> {
+        let context = Context {
+            config: &Config::default(),
+            connection: &connection(),
+            stale,
+            now: NOW,
+        };
+        active_backup_tasks(&context, abb)
     }
 
     fn run(status: i64, hours_ago: i64) -> Value {
@@ -300,7 +316,7 @@ mod tests {
     }
 
     fn health(abb: &ActiveBackup) -> Health {
-        active_backup_tasks(&nas(), abb, false, NOW)[0].health
+        abb_tasks(abb, false)[0].health
     }
 
     #[test]
@@ -322,7 +338,7 @@ mod tests {
             Health::Partial
         );
         let failed = abb(run(4, 1), Some(run(2, 500)), NOW, true);
-        let task = &active_backup_tasks(&nas(), &failed, false, NOW)[0];
+        let task = &abb_tasks(&failed, false)[0];
         assert_eq!((task.health, task.overdue), (Health::Failed, true));
     }
 
@@ -354,10 +370,7 @@ mod tests {
     #[test]
     fn stale_data_never_stays_green() {
         let data = abb(run(2, 1), None, NOW, true);
-        assert_eq!(
-            active_backup_tasks(&nas(), &data, true, NOW)[0].health,
-            Health::Stale
-        );
+        assert_eq!(abb_tasks(&data, true)[0].health, Health::Stale);
     }
 
     #[test]
@@ -371,7 +384,15 @@ mod tests {
                 task: json!({"task_id": 1, "name": "T"}),
                 status: Ok(status),
             };
-            hyper_backup_tasks(&nas(), &[task], false, NOW)[0].health
+            {
+                let context = Context {
+                    config: &Config::default(),
+                    connection: &connection(),
+                    stale: false,
+                    now: NOW,
+                };
+                hyper_backup_tasks(&context, &[task])[0].health
+            }
         };
         let status = |success: &str| {
             json!({"state": "backupable", "status": "none", "last_bkp_result": "done",

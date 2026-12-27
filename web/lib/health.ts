@@ -36,3 +36,15 @@ export const NAS_TONE: Record<NasStatus["state"], BadgeTone> = {
 export const isAbnormal = (health: Health) => HEALTH_TONE[health] === "red";
 export const needsAttention = (health: Health) =>
   HEALTH_TONE[health] === "amber";
+
+/** Everything that went wrong with a NAS, for people to read. */
+export function nasProblems(nas: NasStatus, t: (key: string) => string) {
+  const packages = [nas.hyper_backup, nas.active_backup];
+
+  return [
+    nas.error,
+    nas.login_rejected && t("login_rejected"),
+    // Package details are old news while the whole NAS is unreachable.
+    ...(nas.error ? [] : packages.flatMap((p) => [p.error, ...p.warnings])),
+  ].filter(Boolean);
+}

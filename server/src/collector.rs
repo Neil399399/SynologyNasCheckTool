@@ -1,28 +1,36 @@
 //! Reads every NAS on a schedule and keeps the latest result in memory.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use chrono::Utc;
 use serde::Serialize;
 use tokio::sync::Notify;
+use tokio::task::AbortHandle;
 
 use crate::backup::{self, ActiveBackup, HyperBackupTask, Report, Section};
-use crate::config::{Config, Nas};
+use crate::config::Config;
+use crate::connections::{self, Address, Connection, Input, Refusal, Store};
 use crate::dsm::{Error, Result};
-use crate::status::{self, Task};
+use crate::status::{self, Context, Task};
 
 /// One read, including login and logout, may not take longer than this.
 const READ_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub struct Collector {
     config: Config,
-    entries: Vec<Entry>,
+    store: Store,
+    entries: Mutex<BTreeMap<u64, Arc<Entry>>>,
 }
 
+/// One connection and what was last read through it. A changed connection gets a
+/// new entry, so results of the old address never appear under the new one.
 struct Entry {
+    connection: Connection,
     state: Mutex<State>,
     refresh: Notify,
+    task: OnceLock<AbortHandle>,
 }
 
 #[derive(Default)]
@@ -88,15 +96,18 @@ impl<T> Package<T> {
 pub struct Overview {
     pub generated_at: i64,
     pub interval_minutes: u32,
+    pub can_edit: bool,
     pub nas: Vec<NasView>,
     pub tasks: Vec<Task>,
 }
 
 #[derive(Serialize)]
 pub struct NasView {
-    pub name: String,
-    pub address: String,
-    pub via_quickconnect: bool,
+    pub id: u64,
+    pub company: String,
+    pub location: String,
+    pub address: Address,
+    pub user: String,
     /// "ok", "partial", "unreachable" or "pending".
     pub state: &'static str,
     pub collecting: bool,
@@ -116,66 +127,121 @@ pub struct PackageView {
 }
 
 impl Collector {
-    pub fn new(config: Config) -> Self {
-        let entries = config.nas.iter().map(|_| Entry {
-            state: Mutex::default(),
-            refresh: Notify::new(),
-        });
-        Self {
-            entries: entries.collect(),
-            config,
+    /// Loads the saved connections and starts reading them.
+    pub fn start(config: Config) -> Result<Arc<Self>> {
+        let (store, saved) = Store::open(&config.data_dir)?;
+        let connections = match saved {
+            Some(connections) => connections,
+            None => {
+                let imported = connections::import(&config.nas);
+                if !imported.is_empty() {
+                    store.save(&imported)?;
+                    tracing::info!("imported {} NAS from config.toml", imported.len());
+                }
+                imported
+            }
+        };
+        if !config.nas.is_empty() {
+            tracing::warn!(
+                "[[nas]] in config.toml is no longer used; edit connections on the web page and set limits in [task_overdue_hours]"
+            );
         }
+        let collector = Arc::new(Self {
+            config,
+            store,
+            entries: Mutex::default(),
+        });
+        for connection in connections {
+            let entry = collector.watch(connection);
+            collector.lock().insert(entry.connection.id, entry);
+        }
+        Ok(collector)
     }
 
-    /// Starts one background task per NAS, so a slow NAS does not delay the others.
-    pub fn start(self: &Arc<Self>) {
-        for index in 0..self.entries.len() {
-            let collector = Arc::clone(self);
-            tokio::spawn(async move { collector.watch(index).await });
-        }
+    pub fn config(&self) -> &Config {
+        &self.config
     }
 
     pub fn refresh(&self) {
-        for entry in &self.entries {
+        for entry in self.lock().values() {
             if !entry.lock().collecting {
                 entry.refresh.notify_one();
             }
         }
     }
 
-    async fn watch(&self, index: usize) {
-        let (nas, entry) = (&self.config.nas[index], &self.entries[index]);
-        let interval = Duration::from_secs(u64::from(self.config.interval_minutes) * 60);
-        loop {
-            entry.lock().collecting = true;
-            let result = tokio::time::timeout(READ_TIMEOUT, self.read(nas))
-                .await
-                .unwrap_or_else(|_| Err(Error::Other("reading the NAS took too long".into())));
-            if let Err(error) = &result {
-                tracing::warn!("{}: {error}", nas.name);
-            }
-            let paused = {
-                let mut state = entry.lock();
-                state.apply(result, Utc::now().timestamp());
-                state.login_rejected
-            };
-            tokio::select! {
-                () = tokio::time::sleep(interval), if !paused => {}
-                () = entry.refresh.notified() => {}
-            }
-        }
+    pub fn add(self: &Arc<Self>, input: Input) -> std::result::Result<(), Refusal> {
+        let mut entries = self.lock();
+        let id = entries.keys().last().map_or(1, |id| id + 1);
+        self.put(&mut entries, Connection::from_input(input, id, None)?)
     }
 
-    async fn read(&self, nas: &Nas) -> Result<Report> {
-        let password = nas.password()?;
-        let mut client = nas.connect().await?;
-        client.login(&nas.user, &password, None).await?;
-        let now = Utc::now().timestamp();
-        let report = backup::read(&client, now, self.config.history_days).await;
-        if let Err(error) = client.logout().await {
-            tracing::warn!("{}: {error}", nas.name);
+    pub fn update(self: &Arc<Self>, id: u64, input: Input) -> std::result::Result<(), Refusal> {
+        let mut entries = self.lock();
+        let old = &entries.get(&id).ok_or(Refusal::NotFound)?.connection;
+        let connection = Connection::from_input(input, id, Some(old))?;
+        self.put(&mut entries, connection)
+    }
+
+    pub fn remove(&self, id: u64) -> std::result::Result<(), Refusal> {
+        let mut entries = self.lock();
+        if !entries.contains_key(&id) {
+            return Err(Refusal::NotFound);
         }
-        Ok(report)
+        let rest = entries.values().map(|entry| &entry.connection);
+        let rest: Vec<_> = rest.filter(|c| c.id != id).cloned().collect();
+        self.save(&rest)?;
+        if let Some(entry) = entries.remove(&id) {
+            entry.stop();
+        }
+        Ok(())
+    }
+
+    /// Saves first: a change that cannot be stored is not applied either.
+    fn put(
+        self: &Arc<Self>,
+        entries: &mut BTreeMap<u64, Arc<Entry>>,
+        connection: Connection,
+    ) -> std::result::Result<(), Refusal> {
+        let others = entries.values().map(|entry| &entry.connection);
+        let mut all: Vec<_> = others.filter(|c| c.id != connection.id).cloned().collect();
+        if all
+            .iter()
+            .any(|c| c.address.same_target(&connection.address))
+        {
+            return Err(Refusal::Invalid("address_used"));
+        }
+        all.push(connection.clone());
+        all.sort_by_key(|c| c.id);
+        self.save(&all)?;
+        let entry = self.watch(connection);
+        if let Some(old) = entries.insert(entry.connection.id, entry) {
+            old.stop();
+        }
+        Ok(())
+    }
+
+    fn save(&self, connections: &[Connection]) -> std::result::Result<(), Refusal> {
+        self.store
+            .save(connections)
+            .map_err(|e| Refusal::Storage(e.to_string()))
+    }
+
+    /// Every NAS has its own background task, so a slow one does not delay the others.
+    fn watch(self: &Arc<Self>, connection: Connection) -> Arc<Entry> {
+        let entry = Arc::new(Entry {
+            connection,
+            state: Mutex::new(State {
+                collecting: true,
+                ..State::default()
+            }),
+            refresh: Notify::new(),
+            task: OnceLock::new(),
+        });
+        let interval = Duration::from_secs(u64::from(self.config.interval_minutes) * 60);
+        let task = tokio::spawn(run(Arc::clone(&entry), interval, self.config.history_days));
+        let _ = entry.task.set(task.abort_handle());
+        entry
     }
 
     pub fn overview(&self, now: i64) -> Overview {
@@ -183,27 +249,70 @@ impl Collector {
         let max_age =
             i64::from(self.config.interval_minutes) * 60 * 2 + READ_TIMEOUT.as_secs() as i64;
         let (mut views, mut tasks) = (Vec::new(), Vec::new());
-        for (nas, entry) in self.config.nas.iter().zip(&self.entries) {
+        for entry in self.lock().values() {
             let state = entry.lock();
-            state.add_tasks(nas, now, max_age, &mut tasks);
-            views.push(state.view(nas));
+            tasks.extend(state.tasks(&self.config, &entry.connection, now, max_age));
+            views.push(state.view(&entry.connection));
         }
         tasks.sort_by(|a, b| {
             let key = |task: &Task| (task.health, task.last_success);
             key(a).cmp(&key(b)).then_with(|| a.id.cmp(&b.id))
         });
+        views.sort_by(|a, b| (&a.company, &a.location, a.id).cmp(&(&b.company, &b.location, b.id)));
         Overview {
             generated_at: now,
             interval_minutes: self.config.interval_minutes,
+            can_edit: self.config.can_edit(),
             nas: views,
             tasks,
         }
     }
+
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<u64, Arc<Entry>>> {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+async fn run(entry: Arc<Entry>, interval: Duration, history_days: u32) {
+    let label = entry.connection.label();
+    loop {
+        entry.lock().collecting = true;
+        let result = tokio::time::timeout(READ_TIMEOUT, read(&entry.connection, history_days))
+            .await
+            .unwrap_or_else(|_| Err(Error::Other("reading the NAS took too long".into())));
+        if let Err(error) = &result {
+            tracing::warn!("{label}: {error}");
+        }
+        let paused = {
+            let mut state = entry.lock();
+            state.apply(result, Utc::now().timestamp());
+            state.login_rejected
+        };
+        tokio::select! {
+            () = tokio::time::sleep(interval), if !paused => {}
+            () = entry.refresh.notified() => {}
+        }
+    }
+}
+
+async fn read(connection: &Connection, history_days: u32) -> Result<Report> {
+    let mut client = connection.open().await?;
+    let report = backup::read(&client, Utc::now().timestamp(), history_days).await;
+    if let Err(error) = client.logout().await {
+        tracing::warn!("{}: {error}", connection.label());
+    }
+    Ok(report)
 }
 
 impl Entry {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn stop(&self) {
+        if let Some(task) = self.task.get() {
+            task.abort();
+        }
     }
 }
 
@@ -223,23 +332,28 @@ impl State {
         }
     }
 
-    fn add_tasks(&self, nas: &Nas, now: i64, max_age: i64, tasks: &mut Vec<Task>) {
-        let stale = |error: &Option<String>, read_at: i64| {
-            self.error.is_some() || error.is_some() || now - read_at > max_age
+    fn tasks(&self, config: &Config, connection: &Connection, now: i64, max_age: i64) -> Vec<Task> {
+        let context = |error: &Option<String>, read_at: i64| Context {
+            config,
+            connection,
+            stale: self.error.is_some() || error.is_some() || now - read_at > max_age,
+            now,
         };
+        let mut tasks = Vec::new();
         let package = &self.hyper_backup;
         if let Some(data) = &package.data {
-            let stale = stale(&package.error, package.read_at);
-            tasks.extend(status::hyper_backup_tasks(nas, data, stale, now));
+            let context = context(&package.error, package.read_at);
+            tasks.extend(status::hyper_backup_tasks(&context, data));
         }
         let package = &self.active_backup;
         if let Some(data) = &package.data {
-            let stale = stale(&package.error, package.read_at);
-            tasks.extend(status::active_backup_tasks(nas, data, stale, now));
+            let context = context(&package.error, package.read_at);
+            tasks.extend(status::active_backup_tasks(&context, data));
         }
+        tasks
     }
 
-    fn view(&self, nas: &Nas) -> NasView {
+    fn view(&self, connection: &Connection) -> NasView {
         let warnings = self.active_backup.data.as_ref();
         let warnings = warnings.map(|abb| abb.warnings.clone()).unwrap_or_default();
         let hyper_backup = self.hyper_backup.view(Vec::new());
@@ -255,14 +369,12 @@ impl State {
         } else {
             "ok"
         };
-        let address = match (&nas.host, &nas.quickconnect) {
-            (Some(host), _) => format!("{host}:{}", nas.port.unwrap_or(5001)),
-            (None, id) => id.clone().unwrap_or_default(),
-        };
         NasView {
-            name: nas.name.clone(),
-            address,
-            via_quickconnect: nas.quickconnect.is_some(),
+            id: connection.id,
+            company: connection.company.clone(),
+            location: connection.location.clone(),
+            address: connection.address.clone(),
+            user: connection.user.clone(),
             state,
             collecting: self.collecting,
             login_rejected: self.login_rejected,
@@ -277,6 +389,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connections::tests::{connection, input, temp_dir};
     use crate::status::Health;
     use serde_json::json;
 
@@ -305,9 +418,7 @@ mod tests {
     }
 
     fn health(state: &State, now: i64) -> Health {
-        let mut tasks = Vec::new();
-        state.add_tasks(&Nas::default(), now, 3600, &mut tasks);
-        tasks[0].health
+        state.tasks(&Config::default(), &connection(), now, 3600)[0].health
     }
 
     #[test]
@@ -317,7 +428,7 @@ mod tests {
         assert_eq!(health(&state, NOW), Health::Ok);
         state.apply(Err(Error::Unreachable("down".into())), NOW + 60);
         assert_eq!(health(&state, NOW + 60), Health::Stale);
-        assert_eq!(state.view(&Nas::default()).state, "unreachable");
+        assert_eq!(state.view(&connection()).state, "unreachable");
         state.apply(Ok(good()), NOW + 120);
         assert_eq!(health(&state, NOW + 120), Health::Ok);
     }
@@ -328,7 +439,7 @@ mod tests {
         state.apply(Ok(good()), NOW);
         state.apply(Ok(report(Section::Failed("permission".into()))), NOW + 60);
         assert_eq!(health(&state, NOW + 60), Health::Stale);
-        assert_eq!(state.view(&Nas::default()).state, "partial");
+        assert_eq!(state.view(&connection()).state, "partial");
     }
 
     #[test]
@@ -350,5 +461,40 @@ mod tests {
         assert!(state.login_rejected);
         state.apply(Err(error("query")), NOW);
         assert!(!state.login_rejected);
+    }
+
+    #[tokio::test]
+    async fn connections_can_be_managed_and_survive_a_restart() {
+        let dir = temp_dir("collector");
+        let start = || {
+            Collector::start(Config {
+                data_dir: dir.clone(),
+                ..Config::default()
+            })
+            .unwrap()
+        };
+        // Port 1 on this computer, so nothing answers.
+        let nas = |changes: serde_json::Value| {
+            let mut all = json!({"address": "127.0.0.1", "port": 1});
+            for (key, value) in changes.as_object().unwrap() {
+                all[key] = value.clone();
+            }
+            input(all)
+        };
+        let collector = start();
+        collector.add(nas(json!({}))).unwrap();
+        let used = collector.add(nas(json!({"company": "Other"})));
+        assert_eq!(used, Err(Refusal::Invalid("address_used")));
+        collector.add(nas(json!({"port": 2}))).unwrap();
+        let rename = json!({"company": "New name", "password": ""});
+        collector.update(1, nas(rename)).unwrap();
+        collector.remove(2).unwrap();
+        assert_eq!(collector.remove(2), Err(Refusal::NotFound));
+
+        let view = start().overview(NOW);
+        assert_eq!(view.nas.len(), 1);
+        assert_eq!(view.nas[0].company, "New name");
+        assert!(!serde_json::to_string(&view).unwrap().contains("p&ss"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

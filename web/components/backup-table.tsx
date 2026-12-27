@@ -19,6 +19,7 @@ import { dataTableClassNames } from "./tableStyles";
 import { TaskModal } from "./task-modal";
 import { TimeCell } from "./time-cell";
 
+import { siteLabel } from "@/lib/format";
 import {
   HEALTH_TONE,
   isAbnormal,
@@ -48,7 +49,7 @@ const COLUMNS = [
 ];
 
 function matches(task: BackupTask, search: string) {
-  const text = [task.name, task.nas, ...task.devices.map((d) => d.name)];
+  const text = [task.name, siteLabel(task), ...task.devices.map((d) => d.name)];
 
   return text.join("\n").toLowerCase().includes(search.trim().toLowerCase());
 }
@@ -118,7 +119,9 @@ function renderCell(
           <div className="text-[13.5px] font-semibold text-default-800">
             {task.name}
           </div>
-          <div className="text-[11.5px] text-default-500">{task.nas}</div>
+          <div className="text-[11.5px] text-default-500">
+            {siteLabel(task)}
+          </div>
         </div>
       );
     case "type":
@@ -180,7 +183,7 @@ function TaskCard({
             {task.name}
           </div>
           <div className="text-[12px] text-default-500">
-            {task.nas} · {t(`${task.source}_short`)}
+            {siteLabel(task)} · {t(`${task.source}_short`)}
           </div>
         </div>
         <HealthBadges task={task} />

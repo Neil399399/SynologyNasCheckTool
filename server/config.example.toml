@@ -1,8 +1,12 @@
-# Copy to config.toml and edit. Passwords do not belong here; put them in .env.
+# Optional. Copy to config.toml to change a default; the values below are the defaults,
+# except for the last section. NAS connections are added on the web page, not here.
 
-# Address the dashboard is served on. There is no login yet, so keep it on
-# localhost unless everyone on the network may see it.
+# Address the dashboard is served on. There is no login yet, so connections can
+# only be managed while this is a localhost address.
 listen = "127.0.0.1:8091"
+
+# Where the connections and the key for their passwords are stored.
+data_dir = "data"
 
 # How often each NAS is read, and how far back ABB history goes.
 interval_minutes = 30
@@ -14,22 +18,6 @@ history_days = 90
 scheduled = 72
 manual = 168
 
-# A NAS on the LAN or a VPN.
-[[nas]]
-name = "Office"
-host = "192.168.1.10"
-port = 5001
-user = "backup-viewer"
-password_env = "NAS_OFFICE_PASSWORD"
-insecure = true # self-signed certificate on a trusted LAN; or use ca_file = "nas.pem"
-
-# A NAS reached through QuickConnect. Synology's servers can see this traffic.
-[[nas]]
-name = "Branch"
-quickconnect = "my-quickconnect-id"
-user = "backup-viewer"
-password_env = "NAS_BRANCH_PASSWORD"
-
-# Optional limits for single tasks of the NAS above, by task name.
-[nas.task_overdue_hours]
+# Limits for single tasks, by task name.
+[task_overdue_hours]
 "Monthly archive" = 840
