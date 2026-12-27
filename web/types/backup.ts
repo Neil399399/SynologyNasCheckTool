@@ -31,6 +31,7 @@ export interface BackupDevice {
 
 export interface BackupTask {
   id: string;
+  nas_id: number;
   company: string;
   location: string;
   source: "hyper_backup" | "active_backup";

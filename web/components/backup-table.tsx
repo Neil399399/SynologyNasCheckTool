@@ -301,6 +301,7 @@ export function BackupTable({ data }: { data: Overview }) {
       </div>
 
       <TaskModal
+        address={data.nas.find((nas) => nas.id === openTask?.nas_id)?.address}
         now={data.generated_at}
         task={openTask}
         onClose={() => setOpenId(null)}

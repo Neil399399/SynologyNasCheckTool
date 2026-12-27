@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 
 import { ConnectionModal } from "@/components/connection-modal";
 import { DeleteConnectionModal } from "@/components/delete-connection-modal";
+import { DsmLink } from "@/components/dsm-link";
 import { EditIcon, TrashIcon } from "@/components/icons";
 import { SearchIcon } from "@/components/icons/searchIcon";
 import { Notice } from "@/components/notice";
@@ -163,9 +164,9 @@ function Cell({
     case "address":
       return (
         <div className="min-w-[165px]">
-          <div className="break-all font-mono text-[12.5px] text-default-700">
+          <DsmLink address={nas.address} className="font-mono text-[12.5px]">
             {addressText(nas)}
-          </div>
+          </DsmLink>
           <div className="text-[12px] text-default-500">
             {t(`address_type.${nas.address.type}`)}
           </div>

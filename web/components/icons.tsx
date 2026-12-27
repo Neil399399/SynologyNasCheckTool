@@ -78,3 +78,9 @@ export const TrashIcon = (props: IconSvgProps) => (
     <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
   </StrokeIcon>
 );
+
+export const ExternalLinkIcon = (props: IconSvgProps) => (
+  <StrokeIcon {...props}>
+    <path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" />
+  </StrokeIcon>
+);

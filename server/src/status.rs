@@ -29,6 +29,7 @@ pub enum Health {
 #[derive(Debug, Serialize)]
 pub struct Task {
     pub id: String,
+    pub nas_id: u64,
     pub company: String,
     pub location: String,
     pub source: &'static str,
@@ -135,6 +136,7 @@ fn build(context: &Context, facts: Facts) -> Task {
     }
     Task {
         id: format!("{}/{}/{}", connection.id, facts.source, facts.id),
+        nas_id: connection.id,
         company: connection.company.clone(),
         location: connection.location.clone(),
         source: facts.source,

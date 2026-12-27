@@ -12,12 +12,13 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 
 import { HealthBadges } from "./backup-table";
+import { DsmLink } from "./dsm-link";
 import { StatusBadge } from "./status-badge";
 import { modalFooterClass } from "./tableStyles";
 
 import { formatRelative, formatTime, siteLabel } from "@/lib/format";
 import { OUTCOME_TONE } from "@/lib/health";
-import { BackupTask } from "@/types/backup";
+import { Address, BackupTask } from "@/types/backup";
 
 function Field({
   label,
@@ -41,10 +42,12 @@ function Field({
 interface TaskModalProps {
   task: BackupTask | null;
   now: number;
+  /** Of the NAS the task runs on. */
+  address?: Address;
   onClose: () => void;
 }
 
-export function TaskModal({ task, now, onClose }: TaskModalProps) {
+export function TaskModal({ task, now, address, onClose }: TaskModalProps) {
   const { t, i18n } = useTranslation();
   const time = (value: number | null, missing: string) =>
     value
@@ -149,8 +152,18 @@ export function TaskModal({ task, now, onClose }: TaskModalProps) {
                 </div>
               )}
             </ModalBody>
-            <ModalFooter className={modalFooterClass}>
-              <Button variant="bordered" onPress={onClose}>
+            <ModalFooter
+              className={`${modalFooterClass} items-center justify-between`}
+            >
+              {address && (
+                <DsmLink
+                  address={address}
+                  className="text-[13.5px] font-medium"
+                >
+                  {t("open_dsm")}
+                </DsmLink>
+              )}
+              <Button className="ml-auto" variant="bordered" onPress={onClose}>
                 {t("close")}
               </Button>
             </ModalFooter>
