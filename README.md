@@ -2,41 +2,42 @@
 
 Check Synology Nas Status and backup in one web
 
-目標是在一個網頁集中查看多台 Synology NAS 的備份狀況（Hyper Backup 與 Active Backup for Business）。
-後端使用 Rust。目前只有第一步：確認 DSM 讀得到資料的唯讀測試程式 `probe`，之後的 server 會沿用同一套讀取模組。
+The goal is one web page showing the backup status of several Synology NAS (Hyper Backup and Active Backup for Business).
+The backend is written in Rust. So far there is only the first step: `probe`, a read-only program that confirms DSM returns usable data. The future server will reuse its reading modules.
 
-## 唯讀測試程式
+## Read-only probe
 
-需要 [Rust](https://rustup.rs) 目前的穩定版。在連得到 NAS 內網或 VPN 的電腦上執行：
+Requires the current stable [Rust](https://rustup.rs). Run it on a computer that can reach the NAS over the LAN or a VPN:
 
 ```
-cargo run --bin probe -- --host 192.168.1.10 --user 帳號 --json probe-nas1.json
+cargo run --bin probe -- --host 192.168.1.10 --port 5001 --user ACCOUNT --json probe-nas1.json
 ```
 
-執行時會詢問密碼。也可以改用環境變數 `NAS_HOST`、`NAS_USER`、`NAS_PASSWORD`。
+It prompts for the password. You can also set `NAS_HOST`, `NAS_USER` and `NAS_PASSWORD`.
 
-- **帳號**：Hyper Backup 的 API 只回應 administrators 群組。建議另建專用帳號，並拒絕它存取所有共用資料夾。
-- **兩步驟驗證**：帳號有啟用時加上 `--otp`。
-- **自簽憑證**：用 `--ca-file nas.pem` 指定憑證；在信任的內網也可以改用 `--insecure` 略過驗證。
-- **ABB 紀錄**：預設往回查 90 天，可用 `--days` 調整。
+- **Port**: must be the DSM HTTPS port (default 5001). HTTP is not supported.
+- **Account**: the Hyper Backup API only answers members of the administrators group. Use a dedicated account that is denied access to all shared folders.
+- **2-step verification**: add `--otp` if the account uses it.
+- **Self-signed certificate**: pass it with `--ca-file nas.pem`, or skip verification with `--insecure` on a trusted LAN.
+- **ABB history**: reads the last 90 days by default; change it with `--days`.
 
-程式只送出 `src/dsm.rs` 中 `READ_ONLY_CALLS` 清單裡的查詢，另外只有登入與登出，DSM 會留下登入紀錄。
-解析到公網位址時會直接停止。密碼錯誤不會重試，避免觸發 NAS 的自動封鎖。
+The probe only sends the queries listed in `READ_ONLY_CALLS` in `src/dsm.rs`, plus login and logout, which DSM records in its log.
+It stops if the host resolves to a public address. It never retries a wrong password, to avoid triggering auto block.
 
-`--json` 會遮蔽密碼、權杖、帳號與裝置 IP，但保留工作與裝置名稱，分享前請先看過。
+`--json` masks passwords, tokens, accounts and device IPs but keeps task and device names, so review the file before sharing it.
 
-結束代碼：`0` 全部讀到，`1` 有部分讀不到，`2` 參數、連線或登入失敗。
+Exit codes: `0` everything was read, `1` something could not be read, `2` bad arguments, connection failure or login failure.
 
-## 與 DSM 畫面比對
+## Comparing with DSM
 
-狀態代碼來自社群整理，不是官方文件，所以要逐項比對：
+The status codes come from community projects, not official documentation, so check each item:
 
-1. 每個工作的「判讀」或「上次結果」，是否與 DSM 顯示相同。
-2. 「上次成功」時間是否相同。Hyper Backup 顯示 NAS 當地時間，ABB 顯示執行程式那台電腦的時區。
-3. ABB 每台裝置的結果，是否與工作詳細資料相同，尤其是失敗與部分成功。
-4. 出現「未知」時，記下原始代碼與 DSM 當時顯示的文字。
+1. Does each task's "Result" or "Last result" match DSM?
+2. Does the "Last success" time match? Hyper Backup times are NAS local time; ABB times use the time zone of the computer running the probe.
+3. Does each ABB device's result match the task details, especially failures and partial successes?
+4. For "Unknown", note the raw codes and the text DSM shows at that moment.
 
-## 測試
+## Tests
 
 ```
 cargo test

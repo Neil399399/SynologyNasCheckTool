@@ -1,4 +1,4 @@
-//! DSM Web API 連線。只送得出唯讀清單裡的呼叫。
+//! DSM Web API client. Only calls on the read-only list can be sent.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -8,7 +8,7 @@ use reqwest::{Certificate, Client, redirect};
 use serde::Deserialize;
 use serde_json::Value;
 
-/// login / logout 只建立與結束連線階段，其餘都是查詢。
+/// login / logout only open and close the session; everything else is a query.
 const READ_ONLY_CALLS: [(&str, &str); 9] = [
     ("SYNO.API.Info", "query"),
     ("SYNO.API.Auth", "login"),
@@ -25,13 +25,13 @@ const SESSION: &str = "BackupProbe";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{api} {method} 失敗：{}（代碼 {code}）", reason(.method, *.code))]
+    #[error("{api} {method} failed: {} (code {code})", reason(.method, *.code))]
     Api {
         api: String,
         method: String,
         code: i64,
     },
-    #[error("連不到 NAS：{0}")]
+    #[error("cannot reach the NAS: {0}")]
     Unreachable(String),
     #[error("{0}")]
     Other(String),
@@ -41,23 +41,23 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 fn reason(method: &str, code: i64) -> &'static str {
     match (method, code) {
-        ("login", 400) => "帳號或密碼錯誤",
-        ("login", 401) => "帳號已停用",
-        ("login", 402) => "權限不足",
-        ("login", 403) => "需要兩步驟驗證碼，請加上 --otp",
-        ("login", 404) => "兩步驟驗證碼錯誤",
-        ("login", 406) => "此帳號必須啟用兩步驟驗證",
-        ("login", 407) => "來源 IP 已被 NAS 封鎖",
-        ("login", 408 | 409) => "密碼已過期",
-        ("login", 410) => "必須先變更密碼",
-        (_, 102) => "API 不存在",
-        (_, 103) => "方法不存在",
-        (_, 104) => "不支援此版本",
-        (_, 105) => "權限不足",
-        (_, 106) => "連線階段逾時",
-        (_, 107) => "重複登入而中斷",
-        (_, 119) => "連線階段無效",
-        _ => "未知原因",
+        ("login", 400) => "wrong account or password",
+        ("login", 401) => "account is disabled",
+        ("login", 402) => "permission denied",
+        ("login", 403) => "2-step verification code required, add --otp",
+        ("login", 404) => "wrong 2-step verification code",
+        ("login", 406) => "this account must enable 2-step verification",
+        ("login", 407) => "this computer's IP is blocked by the NAS",
+        ("login", 408 | 409) => "password has expired",
+        ("login", 410) => "password must be changed first",
+        (_, 102) => "API does not exist",
+        (_, 103) => "method does not exist",
+        (_, 104) => "version not supported",
+        (_, 105) => "permission denied",
+        (_, 106) => "session timed out",
+        (_, 107) => "session interrupted by a duplicate login",
+        (_, 119) => "invalid session",
+        _ => "unknown reason",
     }
 }
 
@@ -84,16 +84,16 @@ pub struct DsmClient {
 }
 
 impl DsmClient {
-    /// 建立 HTTPS 連線設定。主機解析到公網位址時拒絕。
+    /// Prepares an HTTPS client. Refuses hosts that resolve to a public address.
     pub async fn connect(host: &str, port: u16, tls: Tls) -> Result<Self> {
         let host = host.trim_start_matches('[').trim_end_matches(']');
         let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
             .await
-            .map_err(|e| Error::Other(format!("無法解析主機名稱 {host}：{e}")))?
+            .map_err(|e| Error::Other(format!("cannot resolve host {host}: {e}")))?
             .collect();
         if let Some(public) = addresses.iter().find(|a| !is_private(a.ip())) {
             return Err(Error::Other(format!(
-                "{host} 解析到公網位址 {}，已停止。請改用內網或 VPN 位址",
+                "{host} resolves to public address {}; stopped. Use a LAN or VPN address",
                 public.ip()
             )));
         }
@@ -102,10 +102,13 @@ impl DsmClient {
             Tls::System => builder,
             Tls::Insecure => builder.tls_danger_accept_invalid_certs(true),
             Tls::CaFile(pem) => {
-                let certs = Certificate::from_pem_bundle(&pem)
-                    .map_err(|e| Error::Other(format!("憑證檔格式錯誤：{}", chain(&e))))?;
+                let certs = Certificate::from_pem_bundle(&pem).map_err(|e| {
+                    Error::Other(format!("invalid certificate file: {}", chain(&e)))
+                })?;
                 if certs.is_empty() {
-                    return Err(Error::Other("憑證檔裡沒有 PEM 憑證".into()));
+                    return Err(Error::Other(
+                        "no PEM certificate found in the certificate file".into(),
+                    ));
                 }
                 builder.tls_certs_only(certs)
             }
@@ -118,21 +121,21 @@ impl DsmClient {
         Self::build(builder, format!("https://{url_host}:{port}"))
     }
 
-    /// 不加密的連線，只給本機模擬 NAS 測試使用。
+    /// Unencrypted client, only for tests against a local fake NAS.
     #[doc(hidden)]
     pub fn for_test(base_url: String) -> Result<Self> {
         Self::build(Client::builder(), base_url)
     }
 
     fn build(builder: reqwest::ClientBuilder, base_url: String) -> Result<Self> {
-        // 不走系統代理，也不跟隨轉址，避免帳密送到 NAS 以外的主機。
+        // No system proxy and no redirects, so credentials only ever go to the NAS.
         let http = builder
             .no_proxy()
             .redirect(redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .build()
-            .map_err(|e| Error::Other(format!("無法建立連線設定：{}", chain(&e))))?;
+            .map_err(|e| Error::Other(format!("cannot build the HTTP client: {}", chain(&e))))?;
         Ok(Self {
             http,
             base_url,
@@ -152,7 +155,7 @@ impl DsmClient {
     ) -> Result<Value> {
         if !READ_ONLY_CALLS.contains(&(api, method)) {
             return Err(Error::Other(format!(
-                "已阻擋不在唯讀清單的呼叫：{api} {method}"
+                "blocked a call that is not on the read-only list: {api} {method}"
             )));
         }
         let mut form = vec![
@@ -174,7 +177,7 @@ impl DsmClient {
             .map_err(|e| Error::Unreachable(chain(&e.without_url())))?;
         if !response.status().is_success() {
             return Err(Error::Other(format!(
-                "NAS 回應 HTTP {}，請確認位址與連接埠",
+                "the NAS answered HTTP {}; check the address and port",
                 response.status().as_u16()
             )));
         }
@@ -182,8 +185,9 @@ impl DsmClient {
             .bytes()
             .await
             .map_err(|e| Error::Unreachable(chain(&e.without_url())))?;
-        let mut body: Value = serde_json::from_slice(&bytes)
-            .map_err(|_| Error::Other("回應不是 JSON，這個位址可能不是 DSM".into()))?;
+        let mut body: Value = serde_json::from_slice(&bytes).map_err(|_| {
+            Error::Other("the response is not JSON; this address may not be DSM".into())
+        })?;
         if body["success"] != true {
             return Err(Error::Api {
                 api: api.into(),
@@ -197,14 +201,14 @@ impl DsmClient {
     fn api(&self, name: &str) -> Result<&ApiInfo> {
         self.apis
             .get(name)
-            .ok_or_else(|| Error::Other(format!("NAS 沒有提供 {name}")))
+            .ok_or_else(|| Error::Other(format!("the NAS does not provide {name}")))
     }
 
     pub fn has(&self, name: &str) -> bool {
         self.apis.contains_key(name)
     }
 
-    /// 查詢 NAS 提供哪些 API，再登入。密碼錯誤不重試，避免觸發自動封鎖。
+    /// Discovers the available APIs, then logs in. Never retries, to avoid triggering auto block.
     pub async fn login(&mut self, user: &str, password: &str, otp: Option<&str>) -> Result<()> {
         let query = [("query".to_string(), "all".to_string())];
         let listing = self
@@ -239,12 +243,12 @@ impl DsmClient {
         self.sid = data["sid"].as_str().map(Into::into);
         self.token = data["synotoken"].as_str().map(Into::into);
         if self.sid.is_none() {
-            return Err(Error::Other("登入後沒有取得連線階段".into()));
+            return Err(Error::Other("login returned no session".into()));
         }
         Ok(())
     }
 
-    /// `params` 必須是 JSON 物件，每個值以 JSON 編碼送出。
+    /// `params` must be a JSON object; each value is sent JSON-encoded.
     pub async fn call(&self, api: &str, method: &str, params: Value) -> Result<Value> {
         let info = self.api(api)?;
         let mut form: Vec<(String, String)> = params
@@ -274,7 +278,7 @@ impl DsmClient {
     }
 }
 
-/// 展開錯誤原因，否則憑證錯誤只會顯示「無法送出請求」。
+/// Includes the error's causes; otherwise a certificate error only says "error sending request".
 fn chain(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
@@ -283,15 +287,17 @@ fn chain(error: &dyn std::error::Error) -> String {
         source = inner.source();
     }
     if text.contains("InvalidContentType") {
-        text.push_str("。這個連接埠可能是 HTTP，請改用 DSM 的 HTTPS 埠（預設 5001）");
+        text.push_str(". This port may be plain HTTP; use the DSM HTTPS port (default 5001)");
     }
     if text.to_lowercase().contains("certificate") {
-        text.push_str("。憑證驗證失敗時，請用 --ca-file 指定憑證，或在信任的內網加上 --insecure");
+        text.push_str(
+            ". If certificate verification failed, pass --ca-file, or --insecure on a trusted LAN",
+        );
     }
     text
 }
 
-/// 內網、本機、link-local，以及 Tailscale 等 VPN 使用的 100.64.0.0/10。
+/// Private, loopback and link-local ranges, plus 100.64.0.0/10 used by VPNs such as Tailscale.
 fn is_private(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -342,7 +348,7 @@ mod tests {
             .await
             .err()
             .unwrap();
-        assert!(error.to_string().contains("公網"));
+        assert!(error.to_string().contains("public address"));
     }
 
     #[tokio::test]
@@ -357,6 +363,6 @@ mod tests {
             .call("SYNO.Backup.Task", "backup", json!({"task_id": 1}))
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("已阻擋"), "{error}");
+        assert!(error.to_string().contains("blocked"), "{error}");
     }
 }

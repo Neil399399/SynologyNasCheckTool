@@ -1,4 +1,4 @@
-//! 依社群文件的回應格式模擬 DSM，測試讀取流程。
+//! Fake DSM built from community-documented responses, to test the reading flow.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -28,7 +28,7 @@ fn run(result_id: i64, status: i64, age_days: i64) -> Value {
 
 impl Default for Nas {
     fn default() -> Self {
-        // 刪除版本（131072）成功不能算備份成功。
+        // A successful version deletion (131072) must not count as a successful backup.
         let mut delete_version = run(12, 2, 0);
         delete_version["job_action"] = json!(131072);
         Self {
@@ -75,7 +75,9 @@ async fn reply(State(nas): State<Nas>, Form(form): Form<HashMap<String, String>>
         (_, "login") if form["passwd"] != "right&pass" => return fail(400),
         (_, "login") => json!({"sid": "SID", "synotoken": "TOKEN"}),
         (_, "logout") => json!({}),
-        ("SYNO.Backup.Task", "list") => json!({"task_list": [{"task_id": 1, "name": "每日備份"}]}),
+        ("SYNO.Backup.Task", "list") => {
+            json!({"task_list": [{"task_id": 1, "name": "Daily backup"}]})
+        }
         ("SYNO.Backup.Task", "status") => {
             if nas.reject_new_fields && form["additional"].contains("last_bkp_success_time") {
                 return fail(120);
@@ -83,7 +85,7 @@ async fn reply(State(nas): State<Nas>, Form(form): Form<HashMap<String, String>>
             json!({"state": "backupable", "status": "none", "last_bkp_result": "done"})
         }
         ("SYNO.ActiveBackup.Task", "list") => json!({"tasks": [{
-            "task_id": 5, "task_name": "辦公室電腦", "backup_type": 2, "last_result": nas.results[0],
+            "task_id": 5, "task_name": "Office PCs", "backup_type": 2, "last_result": nas.results[0],
             "devices": [{"device_id": 1, "host_name": "PC-A"}, {"device_id": 2, "host_name": "PC-B"}]}]}),
         (_, "list_result") => {
             let (offset, limit): (usize, usize) = (
@@ -96,7 +98,7 @@ async fn reply(State(nas): State<Nas>, Form(form): Form<HashMap<String, String>>
         (_, "list_result_detail") => json!({"result_detail_list": [{"log_level": 0}]}),
         (_, "list_device_transfer_size") => json!({"device_list": [
             {"device": {"device_id": 1}, "transfer_list": [run(10, 2, 2), run(11, 2, 1)]},
-            // 99 屬於別的工作，不能算進來。
+            // 99 belongs to another task and must not be counted.
             {"device": {"device_id": 2}, "transfer_list": [run(10, 2, 2), run(11, 4, 1), run(99, 2, 0)]}]}),
         _ => return fail(103),
     };
@@ -139,7 +141,7 @@ async fn reads_both_packages_and_logs_out() {
     };
     assert_eq!(
         hyper_backup_label(tasks[0].status.as_ref().unwrap()),
-        "成功"
+        "Success"
     );
     assert_eq!(
         calls.lock().unwrap().last().unwrap(),
@@ -196,7 +198,7 @@ async fn one_package_failing_does_not_hide_the_other() {
     let Section::Failed(error) = &report.hyper_backup else {
         panic!()
     };
-    assert!(error.contains("權限不足（代碼 105）"), "{error}");
+    assert!(error.contains("permission denied (code 105)"), "{error}");
     assert_eq!(abb(&report).tasks.len(), 1);
 }
 
@@ -225,7 +227,10 @@ async fn wrong_password_is_tried_once() {
     let calls = nas.calls.clone();
     let mut client = start(nas).await;
     let error = client.login("viewer", "wrong", None).await.unwrap_err();
-    assert!(error.to_string().contains("帳號或密碼錯誤"), "{error}");
+    assert!(
+        error.to_string().contains("wrong account or password"),
+        "{error}"
+    );
     let logins = calls
         .lock()
         .unwrap()

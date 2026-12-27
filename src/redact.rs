@@ -17,7 +17,7 @@ const SECRET_PARTS: [&str; 14] = [
     "session",
 ];
 
-/// 遮蔽密碼、權杖、帳號與裝置 IP，任何深度都會處理。
+/// Masks passwords, tokens, accounts and device IPs at any depth.
 pub fn redact(value: &mut Value) {
     match value {
         Value::Object(map) => {

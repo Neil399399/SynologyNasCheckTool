@@ -1,7 +1,7 @@
-//! 讀取並判讀 Hyper Backup 與 Active Backup for Business（ABB）的狀態。
+//! Reads and interprets Hyper Backup and Active Backup for Business (ABB) status.
 //!
-//! 用到的是 DSM 內部 API，代碼對照來自社群整理，尚未在實機驗證，
-//! 所以沒見過的值一律標「未知」，並保留原始回應。
+//! These are internal DSM APIs. The code meanings come from community projects and are
+//! unverified on real hardware, so unseen values are "Unknown" and raw responses are kept.
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,7 +31,7 @@ const HB_FIELDS_EXTRA: [&str; 4] = [
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Section<T> {
-    /// NAS 沒有提供這個套件的 API。
+    /// The NAS does not provide this package's API.
     Missing,
     Failed(String),
     Read(T),
@@ -53,9 +53,9 @@ pub struct HyperBackupTask {
 pub struct ActiveBackup {
     pub tasks: Vec<AbbTask>,
     pub warnings: Vec<String>,
-    /// 執行紀錄是否讀完。沒讀完時，找不到成功紀錄不代表沒有成功過。
+    /// Whether all history was read. If not, a missing success does not mean there was none.
     pub history_complete: bool,
-    /// 各裝置結果是否讀到。
+    /// Whether per-device results were read.
     pub devices_read: bool,
 }
 
@@ -85,7 +85,7 @@ impl Report {
     }
 }
 
-/// 讀取兩個套件。其中一個失敗不影響另一個。
+/// Reads both packages. One failing does not affect the other.
 pub async fn read(client: &DsmClient, now: i64, days: u32) -> Report {
     let hyper_backup = if client.has("SYNO.Backup.Task") {
         section(read_hyper_backup(client).await)
@@ -110,12 +110,12 @@ fn section<T>(result: Result<T>) -> Section<T> {
     }
 }
 
-/// 取出必要的清單欄位。欄位不見代表 API 改版，不能當成「沒有工作」。
+/// Takes a required list field. If it is missing the API changed; that is not "no tasks".
 fn take_list(data: &mut Value, key: &str) -> Result<Vec<Value>> {
     match data[key].take() {
         Value::Array(items) => Ok(items),
         _ => Err(Error::Other(format!(
-            "回應缺少 {key}，DSM 的 API 可能已改版"
+            "the response has no {key}; the DSM API may have changed"
         ))),
     }
 }
@@ -138,52 +138,52 @@ async fn hyper_backup_status(client: &DsmClient, task_id: &Value) -> Result<Valu
         client.call("SYNO.Backup.Task", "status", params)
     };
     match query([&HB_FIELDS_BASIC[..], &HB_FIELDS_EXTRA].concat()).await {
-        // 較舊的版本可能不接受新欄位。
+        // Older versions may reject the newer fields.
         Err(Error::Api { .. }) => query(HB_FIELDS_BASIC.to_vec()).await,
         other => other,
     }
 }
 
-/// 依 state、status、last_bkp_result 的順序判讀，與 Hyper Backup 介面相同。
+/// Checks state, then status, then last_bkp_result, as the Hyper Backup UI does.
 pub fn hyper_backup_label(status: &Value) -> &'static str {
     match status["state"].as_str() {
         Some("backupable") => {}
-        Some("error_detect") => return "檢查備份完整性中",
-        Some("unauth") => return "異常（目的地未授權）",
-        Some("endofservice") => return "異常（服務已終止）",
-        Some("broken") => return "異常（目的地損毀）",
-        Some("restore_only") => return "異常（僅能還原）",
-        _ => return "未知",
+        Some("error_detect") => return "Checking integrity",
+        Some("unauth") => return "Error (destination not authorized)",
+        Some("endofservice") => return "Error (service ended)",
+        Some("broken") => return "Error (destination broken)",
+        Some("restore_only") => return "Error (restore only)",
+        _ => return "Unknown",
     }
     if !matches!(status["status"].as_str(), None | Some("" | "none")) {
-        return "執行中";
+        return "Running";
     }
     if status["is_modified"] == true {
-        return "未知（設定已變更）";
+        return "Unknown (settings changed)";
     }
     match status["last_bkp_result"].as_str() {
-        Some("done" | "success") => "成功",
-        Some("partial") => "部分成功",
-        Some("failed") => "失敗",
-        Some("cksum_failed") => "失敗（校驗錯誤）",
-        Some("dest_missing") => "失敗（找不到目的地）",
-        Some("version_delete_failed") => "失敗（刪除版本失敗）",
-        Some("cancel") => "已取消",
-        Some("suspend") => "已暫停",
-        Some("none") => "從未執行",
-        Some("backingup" | "resuming") => "執行中",
-        _ => "未知",
+        Some("done" | "success") => "Success",
+        Some("partial") => "Partial success",
+        Some("failed") => "Failed",
+        Some("cksum_failed") => "Failed (checksum error)",
+        Some("dest_missing") => "Failed (destination missing)",
+        Some("version_delete_failed") => "Failed (version deletion failed)",
+        Some("cancel") => "Canceled",
+        Some("suspend") => "Suspended",
+        Some("none") => "Never run",
+        Some("backingup" | "resuming") => "Running",
+        _ => "Unknown",
     }
 }
 
 pub fn abb_label(result: &Value) -> &'static str {
     match result["status"].as_i64() {
-        Some(ABB_SUCCESS) => "成功",
-        Some(3) => "部分成功",
-        Some(4) => "失敗",
-        Some(5) => "已取消",
-        Some(6) => "沒有備份",
-        _ => "未知",
+        Some(ABB_SUCCESS) => "Success",
+        Some(3) => "Partial success",
+        Some(4) => "Failed",
+        Some(5) => "Canceled",
+        Some(6) => "No backup",
+        _ => "Unknown",
     }
 }
 
@@ -204,7 +204,7 @@ fn newest_success(rows: &[&Value]) -> Option<Value> {
     )
 }
 
-/// 回傳（期間內的執行紀錄, 是否讀完）。
+/// Returns (runs within the period, whether all of them were read).
 async fn abb_history(client: &DsmClient, since: i64) -> Result<(Vec<Value>, bool)> {
     let mut seen = HashSet::new();
     let mut results = Vec::new();
@@ -265,18 +265,18 @@ async fn read_active_backup(client: &DsmClient, now: i64, days: u32) -> Result<A
     let (history, history_complete) = match abb_history(client, since).await {
         Ok((rows, complete)) => {
             if !complete {
-                warnings.push("執行紀錄沒有讀完，上次成功時間可能不準".into());
+                warnings.push("history was not fully read; last success times may be wrong".into());
             }
             (rows, complete)
         }
         Err(error) => {
-            warnings.push(format!("讀不到執行紀錄：{error}"));
+            warnings.push(format!("cannot read history: {error}"));
             (Vec::new(), false)
         }
     };
     let transfers = abb_transfers(client, since, now).await;
     if let Err(error) = &transfers {
-        warnings.push(format!("讀不到各裝置結果：{error}"));
+        warnings.push(format!("cannot read per-device results: {error}"));
     }
     let devices_read = transfers.is_ok();
     let transfers = transfers.unwrap_or_default();
@@ -301,7 +301,7 @@ async fn read_active_backup(client: &DsmClient, now: i64, days: u32) -> Result<A
 
         let mut devices = Vec::new();
         for device in task["devices"].as_array().into_iter().flatten() {
-            // 同一台裝置可能屬於多個工作，只取這個工作的紀錄。
+            // A device can belong to several tasks; keep only this task's runs.
             let rows: Vec<&Value> = device["device_id"]
                 .as_i64()
                 .and_then(|id| transfers.get(&id))
@@ -332,8 +332,8 @@ async fn read_active_backup(client: &DsmClient, now: i64, days: u32) -> Result<A
             match detail.and_then(|mut data| take_list(&mut data, "result_detail_list")) {
                 Ok(rows) => details = rows,
                 Err(error) => {
-                    let name = task["task_name"].as_str().unwrap_or("未命名");
-                    warnings.push(format!("{name}：讀不到錯誤明細：{error}"));
+                    let name = task["task_name"].as_str().unwrap_or("unnamed");
+                    warnings.push(format!("{name}: cannot read error details: {error}"));
                 }
             }
         }
@@ -364,16 +364,19 @@ mod tests {
                 &json!({"state": state, "status": status, "last_bkp_result": result}),
             )
         };
-        assert_eq!(label("backupable", "none", "done"), "成功");
-        assert_eq!(label("backupable", "none", "partial"), "部分成功");
-        assert_eq!(label("backupable", "backup", "done"), "執行中");
-        assert_eq!(label("backupable", "none", "brand_new"), "未知");
-        assert_eq!(label("brand_new", "none", "done"), "未知");
-        assert_eq!(label("restore_only", "none", "done"), "異常（僅能還原）");
+        assert_eq!(label("backupable", "none", "done"), "Success");
+        assert_eq!(label("backupable", "none", "partial"), "Partial success");
+        assert_eq!(label("backupable", "backup", "done"), "Running");
+        assert_eq!(label("backupable", "none", "brand_new"), "Unknown");
+        assert_eq!(label("brand_new", "none", "done"), "Unknown");
+        assert_eq!(
+            label("restore_only", "none", "done"),
+            "Error (restore only)"
+        );
         assert_eq!(
             hyper_backup_label(&json!({"state": "backupable", "status": "none",
             "last_bkp_result": "done", "is_modified": true})),
-            "未知（設定已變更）"
+            "Unknown (settings changed)"
         );
     }
 }

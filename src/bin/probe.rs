@@ -1,4 +1,4 @@
-//! 唯讀測試：讀取一台 NAS 的備份狀態，印出來與 DSM 畫面比對。
+//! Read-only probe: prints one NAS's backup status for comparison with the DSM UI.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -13,31 +13,31 @@ use synology_nas_check::backup::{
 use synology_nas_check::dsm::{DsmClient, Error, Result, Tls};
 use synology_nas_check::redact::redact;
 
-/// 唯讀測試 NAS 備份狀態。密碼由 NAS_PASSWORD 環境變數或執行時輸入取得。
+/// Read-only probe of NAS backup status. The password comes from NAS_PASSWORD or a prompt.
 #[derive(Parser)]
 struct Args {
-    /// NAS 內網位址
+    /// LAN address of the NAS
     #[arg(long, env = "NAS_HOST")]
     host: String,
-    /// DSM HTTPS 連接埠
+    /// DSM HTTPS port
     #[arg(long, default_value_t = 5001)]
     port: u16,
-    /// DSM 帳號
+    /// DSM account
     #[arg(long, env = "NAS_USER")]
     user: String,
-    /// 帳號有兩步驟驗證時，執行時詢問驗證碼
+    /// Prompt for a 2-step verification code
     #[arg(long)]
     otp: bool,
-    /// ABB 紀錄往回查幾天
+    /// Days of ABB history to read
     #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u32).range(1..))]
     days: u32,
-    /// 另存原始回應（已遮蔽密碼、權杖、帳號與裝置 IP）
-    #[arg(long, value_name = "檔案")]
+    /// Also save raw responses (passwords, tokens, accounts and device IPs masked)
+    #[arg(long, value_name = "FILE")]
     json: Option<PathBuf>,
-    /// 自簽憑證或私有 CA 的 PEM 檔
-    #[arg(long, value_name = "檔案", conflicts_with = "insecure")]
+    /// PEM file of a self-signed certificate or private CA
+    #[arg(long, value_name = "FILE", conflicts_with = "insecure")]
     ca_file: Option<PathBuf>,
-    /// 不驗證憑證，只在信任的內網使用
+    /// Skip certificate verification; only for a trusted LAN
     #[arg(long)]
     insecure: bool,
 }
@@ -48,47 +48,44 @@ async fn main() -> ExitCode {
     let report = match probe(&args).await {
         Ok(report) => report,
         Err(error) => {
-            eprintln!("錯誤：{error}");
+            eprintln!("Error: {error}");
             return ExitCode::from(2);
         }
     };
     print_report(&report, args.days);
     if let Some(path) = &args.json {
         if let Err(error) = save(&report, path) {
-            eprintln!("錯誤：無法寫入 {}：{error}", path.display());
+            eprintln!("Error: cannot write {}: {error}", path.display());
             return ExitCode::from(1);
         }
-        println!("\n原始回應已存到 {}", path.display());
+        println!("\nRaw responses saved to {}", path.display());
     }
     ExitCode::from(u8::from(!report.is_complete()))
 }
 
 async fn probe(args: &Args) -> Result<Report> {
     let tls = if args.insecure {
-        eprintln!("注意：未驗證 NAS 憑證");
+        eprintln!("Warning: the NAS certificate is not verified");
         Tls::Insecure
     } else if let Some(path) = &args.ca_file {
-        Tls::CaFile(
-            std::fs::read(path)
-                .map_err(|e| Error::Other(format!("無法讀取憑證檔 {}：{e}", path.display())))?,
-        )
+        Tls::CaFile(std::fs::read(path).map_err(|e| {
+            Error::Other(format!(
+                "cannot read certificate file {}: {e}",
+                path.display()
+            ))
+        })?)
     } else {
         Tls::System
     };
     let mut client = DsmClient::connect(&args.host, args.port, tls).await?;
-    let input = |e: std::io::Error| Error::Other(format!("無法讀取輸入：{e}"));
+    let input = |e: std::io::Error| Error::Other(format!("cannot read input: {e}"));
     let password = match std::env::var("NAS_PASSWORD") {
         Ok(password) if !password.is_empty() => password,
-        _ => {
-            // 提示文字由標準輸出印，rpassword 直接寫主控台時中文在 Windows 會變亂碼。
-            print!("DSM 密碼：");
-            std::io::stdout().flush().map_err(input)?;
-            rpassword::read_password().map_err(input)?
-        }
+        _ => rpassword::prompt_password("DSM password: ").map_err(input)?,
     };
     let mut otp = None;
     if args.otp {
-        print!("兩步驟驗證碼：");
+        print!("2-step verification code: ");
         std::io::stdout().flush().map_err(input)?;
         let mut line = String::new();
         std::io::stdin().read_line(&mut line).map_err(input)?;
@@ -97,7 +94,7 @@ async fn probe(args: &Args) -> Result<Report> {
     client.login(&args.user, &password, otp.as_deref()).await?;
     let report = backup::read(&client, Utc::now().timestamp(), args.days).await;
     if let Err(error) = client.logout().await {
-        eprintln!("登出失敗（不影響結果）：{error}");
+        eprintln!("Logout failed (results are not affected): {error}");
     }
     Ok(report)
 }
@@ -119,16 +116,18 @@ fn print_report(report: &Report, days: u32) {
 
 fn print_section<T>(title: &str, section: &Section<T>, show: impl Fn(&T)) {
     match section {
-        Section::Missing => println!("\n【{title}】這台 NAS 沒有提供 API，可能未安裝或未啟動"),
-        Section::Failed(error) => println!("\n【{title}】讀取失敗：{error}"),
+        Section::Missing => {
+            println!("\n[{title}] API not available; the package may not be installed or running")
+        }
+        Section::Failed(error) => println!("\n[{title}] read failed: {error}"),
         Section::Read(data) => {
-            println!("\n【{title}】");
+            println!("\n[{title}]");
             show(data);
         }
     }
 }
 
-/// 字串不加引號；缺少的值與空字串顯示 `fallback`。
+/// Strings are shown unquoted; missing and empty values become `fallback`.
 fn text(value: &Value, fallback: &str) -> String {
     match value {
         Value::Null => fallback.into(),
@@ -148,35 +147,38 @@ fn first<'a>(status: &'a Value, keys: [&str; 2]) -> &'a Value {
 }
 
 fn print_hyper_backup(tasks: &Vec<HyperBackupTask>) {
-    println!("共 {} 個工作", tasks.len());
+    println!("Tasks: {}", tasks.len());
     for entry in tasks {
-        println!("\n- {}", text(&entry.task["name"], "未命名"));
+        println!("\n- {}", text(&entry.task["name"], "unnamed"));
         let status = match &entry.status {
             Ok(status) => status,
             Err(error) => {
-                println!("    讀取失敗：{error}");
+                println!("    Read failed: {error}");
                 continue;
             }
         };
-        println!("    判讀：{}", hyper_backup_label(status));
+        println!("    Result: {}", hyper_backup_label(status));
         println!(
-            "    原始代碼：state={} status={} result={} error={}",
-            text(&status["state"], "無"),
-            text(&status["status"], "無"),
-            text(&status["last_bkp_result"], "無"),
+            "    Raw codes: state={} status={} result={} error={}",
+            text(&status["state"], "none"),
+            text(&status["status"], "none"),
+            text(&status["last_bkp_result"], "none"),
             text(
                 first(status, ["last_bkp_error", "last_bkp_error_code"]),
-                "無"
+                "none"
             ),
         );
         println!(
-            "    上次成功：{}（NAS 當地時間）",
-            text(&status["last_bkp_success_time"], "NAS 未提供")
+            "    Last success: {} (NAS local time)",
+            text(&status["last_bkp_success_time"], "not provided by the NAS")
         );
         println!(
-            "    上次結束：{}　下次執行：{}",
-            text(first(status, ["last_bkp_end_time", "last_bkp_time"]), "無"),
-            text(&status["next_bkp_time"], "無排程"),
+            "    Last end: {}  Next run: {}",
+            text(
+                first(status, ["last_bkp_end_time", "last_bkp_time"]),
+                "none"
+            ),
+            text(&status["next_bkp_time"], "not scheduled"),
         );
     }
 }
@@ -194,46 +196,52 @@ fn time(row: &Option<Value>, missing: &str) -> String {
 
 fn result(row: &Option<Value>) -> String {
     match row {
-        Some(row) => format!("{}（代碼 {}）", abb_label(row), text(&row["status"], "無")),
-        None => "沒有紀錄".into(),
+        Some(row) => format!("{} (code {})", abb_label(row), text(&row["status"], "none")),
+        None => "no record".into(),
     }
 }
 
 fn print_abb(abb: &ActiveBackup, days: u32) {
-    println!("共 {} 個工作", abb.tasks.len());
+    println!("Tasks: {}", abb.tasks.len());
     for warning in &abb.warnings {
-        println!("  注意：{warning}");
+        println!("  Warning: {warning}");
     }
-    let none = format!("近 {days} 天內沒有");
-    let missing = |known: bool| if known { none.as_str() } else { "無法確認" };
+    let none = format!("none in the last {days} days");
+    let missing = |known: bool| {
+        if known {
+            none.as_str()
+        } else {
+            "cannot determine"
+        }
+    };
     let devices_known = abb.history_complete && abb.devices_read;
     for entry in &abb.tasks {
         let kind = match entry.task["backup_type"].as_i64() {
-            Some(1) => "虛擬機",
+            Some(1) => "VM",
             Some(2) => "PC",
-            Some(3) => "實體伺服器",
-            Some(4) => "檔案伺服器",
+            Some(3) => "Physical server",
+            Some(4) => "File server",
             Some(5) => "NAS",
-            _ => "未知類型",
+            _ => "Unknown type",
         };
-        println!("\n- {}（{kind}）", text(&entry.task["task_name"], "未命名"));
+        println!("\n- {} ({kind})", text(&entry.task["task_name"], "unnamed"));
         println!(
-            "    上次結果：{}　結束：{}",
+            "    Last result: {}  Ended: {}",
             result(&entry.last_result),
-            time(&entry.last_result, "無")
+            time(&entry.last_result, "none")
         );
         println!(
-            "    上次成功：{}",
+            "    Last success: {}",
             time(&entry.last_success, missing(abb.history_complete))
         );
         for item in &entry.devices {
             println!(
-                "    裝置 {}：{}　上次成功：{}",
-                text(&item.device["host_name"], "未命名"),
+                "    Device {}: {}  Last success: {}",
+                text(&item.device["host_name"], "unnamed"),
                 if abb.devices_read {
                     result(&item.last)
                 } else {
-                    "無法確認".into()
+                    "cannot determine".into()
                 },
                 time(&item.last_success, missing(devices_known)),
             );
@@ -247,18 +255,18 @@ fn print_abb(abb: &ActiveBackup, days: u32) {
             let mut extra = row["other_params"].clone();
             redact(&mut extra);
             println!(
-                "    {}：log_type={} error_code={} {extra}",
+                "    {}: log_type={} error_code={} {extra}",
                 if row["log_level"] == 0 {
-                    "錯誤"
+                    "Error"
                 } else {
-                    "警告"
+                    "Warning"
                 },
                 row["log_type"],
                 row["error_code"],
             );
         }
         if problems.len() > 10 {
-            println!("    另有 {} 筆，見 --json 輸出", problems.len() - 10);
+            println!("    {} more, see the --json output", problems.len() - 10);
         }
     }
 }
