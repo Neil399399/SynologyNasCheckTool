@@ -1,0 +1,13 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Font stacks used by tailwind's font-sans / font-mono. The web fonts come
+   from the Google Fonts <link> in app/layout.tsx; if it can't load, text
+   falls back to the system fonts listed after them. */
+:root {
+  --font-sans: "Noto Sans TC", system-ui, -apple-system, "Segoe UI",
+    "Microsoft JhengHei", "PingFang TC", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Consolas, "Courier New",
+    monospace;
+}

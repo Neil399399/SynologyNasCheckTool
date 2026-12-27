@@ -144,46 +144,78 @@ async fn hyper_backup_status(client: &DsmClient, task_id: &Value) -> Result<Valu
     }
 }
 
-/// Checks state, then status, then last_bkp_result, as the Hyper Backup UI does.
-pub fn hyper_backup_label(status: &Value) -> &'static str {
-    match status["state"].as_str() {
-        Some("backupable") => {}
-        Some("error_detect") => return "Checking integrity",
-        Some("unauth") => return "Error (destination not authorized)",
-        Some("endofservice") => return "Error (service ended)",
-        Some("broken") => return "Error (destination broken)",
-        Some("restore_only") => return "Error (restore only)",
-        _ => return "Unknown",
-    }
-    if !matches!(status["status"].as_str(), None | Some("" | "none")) {
-        return "Running";
-    }
-    if status["is_modified"] == true {
-        return "Unknown (settings changed)";
-    }
-    match status["last_bkp_result"].as_str() {
-        Some("done" | "success") => "Success",
-        Some("partial") => "Partial success",
-        Some("failed") => "Failed",
-        Some("cksum_failed") => "Failed (checksum error)",
-        Some("dest_missing") => "Failed (destination missing)",
-        Some("version_delete_failed") => "Failed (version deletion failed)",
-        Some("cancel") => "Canceled",
-        Some("suspend") => "Suspended",
-        Some("none") => "Never run",
-        Some("backingup" | "resuming") => "Running",
-        _ => "Unknown",
+/// What the last run of a task ended with. Codes never seen before are `Unknown`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Success,
+    Partial,
+    Failed,
+    DestinationError,
+    Canceled,
+    Suspended,
+    NoBackup,
+    NeverRun,
+    Running,
+    Checking,
+    Unknown,
+}
+
+impl Outcome {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Success => "Success",
+            Self::Partial => "Partial success",
+            Self::Failed => "Failed",
+            Self::DestinationError => "Destination error",
+            Self::Canceled => "Canceled",
+            Self::Suspended => "Suspended",
+            Self::NoBackup => "No backup",
+            Self::NeverRun => "Never run",
+            Self::Running => "Running",
+            Self::Checking => "Checking integrity",
+            Self::Unknown => "Unknown",
+        }
     }
 }
 
-pub fn abb_label(result: &Value) -> &'static str {
+/// Checks state, then status, then last_bkp_result, as the Hyper Backup UI does.
+pub fn hyper_backup_outcome(status: &Value) -> Outcome {
+    match status["state"].as_str() {
+        Some("backupable") => {}
+        Some("error_detect") => return Outcome::Checking,
+        Some("unauth" | "endofservice" | "broken" | "restore_only") => {
+            return Outcome::DestinationError;
+        }
+        _ => return Outcome::Unknown,
+    }
+    if !matches!(status["status"].as_str(), None | Some("" | "none")) {
+        return Outcome::Running;
+    }
+    if status["is_modified"] == true {
+        return Outcome::Unknown;
+    }
+    match status["last_bkp_result"].as_str() {
+        Some("done" | "success") => Outcome::Success,
+        Some("partial") => Outcome::Partial,
+        Some("failed" | "cksum_failed" | "version_delete_failed") => Outcome::Failed,
+        Some("dest_missing") => Outcome::DestinationError,
+        Some("cancel") => Outcome::Canceled,
+        Some("suspend") => Outcome::Suspended,
+        Some("none") => Outcome::NeverRun,
+        Some("backingup" | "resuming") => Outcome::Running,
+        _ => Outcome::Unknown,
+    }
+}
+
+pub fn abb_outcome(result: &Value) -> Outcome {
     match result["status"].as_i64() {
-        Some(ABB_SUCCESS) => "Success",
-        Some(3) => "Partial success",
-        Some(4) => "Failed",
-        Some(5) => "Canceled",
-        Some(6) => "No backup",
-        _ => "Unknown",
+        Some(ABB_SUCCESS) => Outcome::Success,
+        Some(3) => Outcome::Partial,
+        Some(4) => Outcome::Failed,
+        Some(5) => Outcome::Canceled,
+        Some(6) => Outcome::NoBackup,
+        _ => Outcome::Unknown,
     }
 }
 
@@ -290,7 +322,7 @@ async fn read_active_backup(client: &DsmClient, now: i64, days: u32) -> Result<A
             })
             .collect();
         let last_result = Some(task["last_result"].take())
-            .filter(|row| row["result_id"].is_i64())
+            .filter(|row| row["result_id"].is_i64() && row["job_action"] == ABB_ACTION_BACKUP)
             .or_else(|| newest(runs.iter().copied()));
         let run_ids: HashSet<i64> = runs
             .iter()
@@ -358,25 +390,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hyper_backup_labels() {
-        let label = |state: &str, status: &str, result: &str| {
-            hyper_backup_label(
+    fn hyper_backup_outcomes() {
+        let outcome = |state: &str, status: &str, result: &str| {
+            hyper_backup_outcome(
                 &json!({"state": state, "status": status, "last_bkp_result": result}),
             )
         };
-        assert_eq!(label("backupable", "none", "done"), "Success");
-        assert_eq!(label("backupable", "none", "partial"), "Partial success");
-        assert_eq!(label("backupable", "backup", "done"), "Running");
-        assert_eq!(label("backupable", "none", "brand_new"), "Unknown");
-        assert_eq!(label("brand_new", "none", "done"), "Unknown");
+        assert_eq!(outcome("backupable", "none", "done"), Outcome::Success);
+        assert_eq!(outcome("backupable", "none", "partial"), Outcome::Partial);
+        assert_eq!(outcome("backupable", "backup", "done"), Outcome::Running);
+        assert_eq!(outcome("backupable", "none", "new"), Outcome::Unknown);
+        assert_eq!(outcome("new", "none", "done"), Outcome::Unknown);
         assert_eq!(
-            label("restore_only", "none", "done"),
-            "Error (restore only)"
+            outcome("restore_only", "none", "done"),
+            Outcome::DestinationError
         );
-        assert_eq!(
-            hyper_backup_label(&json!({"state": "backupable", "status": "none",
-            "last_bkp_result": "done", "is_modified": true})),
-            "Unknown (settings changed)"
-        );
+        let modified = json!({"state": "backupable", "status": "none",
+                              "last_bkp_result": "done", "is_modified": true});
+        assert_eq!(hyper_backup_outcome(&modified), Outcome::Unknown);
     }
 }

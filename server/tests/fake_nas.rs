@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use axum::extract::{Form, State};
 use axum::{Json, Router, routing::post};
 use serde_json::{Value, json};
-use synology_nas_check::backup::{self, Report, Section, hyper_backup_label};
+use synology_nas_check::backup::{self, Outcome, Report, Section, hyper_backup_outcome};
 use synology_nas_check::dsm::DsmClient;
 
 const NOW: i64 = 1_798_300_000;
@@ -140,8 +140,8 @@ async fn reads_both_packages_and_logs_out() {
         panic!()
     };
     assert_eq!(
-        hyper_backup_label(tasks[0].status.as_ref().unwrap()),
-        "Success"
+        hyper_backup_outcome(tasks[0].status.as_ref().unwrap()),
+        Outcome::Success
     );
     assert_eq!(
         calls.lock().unwrap().last().unwrap(),

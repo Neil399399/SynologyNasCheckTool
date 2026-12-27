@@ -8,7 +8,7 @@ use chrono::{Local, TimeZone, Utc};
 use clap::Parser;
 use serde_json::Value;
 use synology_nas_check::backup::{
-    self, ActiveBackup, HyperBackupTask, Report, Section, abb_label, hyper_backup_label,
+    self, ActiveBackup, HyperBackupTask, Report, Section, abb_outcome, hyper_backup_outcome,
 };
 use synology_nas_check::dsm::{DsmClient, Error, Result, Tls};
 use synology_nas_check::quickconnect;
@@ -171,7 +171,7 @@ fn print_hyper_backup(tasks: &Vec<HyperBackupTask>) {
                 continue;
             }
         };
-        println!("    Result: {}", hyper_backup_label(status));
+        println!("    Result: {}", hyper_backup_outcome(status).label());
         println!(
             "    Raw codes: state={} status={} result={} error={}",
             text(&status["state"], "none"),
@@ -210,7 +210,11 @@ fn time(row: &Option<Value>, missing: &str) -> String {
 
 fn result(row: &Option<Value>) -> String {
     match row {
-        Some(row) => format!("{} (code {})", abb_label(row), text(&row["status"], "none")),
+        Some(row) => format!(
+            "{} (code {})",
+            abb_outcome(row).label(),
+            text(&row["status"], "none")
+        ),
         None => "no record".into(),
     }
 }

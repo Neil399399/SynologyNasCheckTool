@@ -1,4 +1,10 @@
-/target
+target/
 .env
+config.toml
 probe-*.json
 *.pem
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+.DS_Store
