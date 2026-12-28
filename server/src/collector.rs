@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use serde::Serialize;
+use sqlx::postgres::PgPool;
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 
@@ -175,8 +176,8 @@ impl Collector {
         Ok(collector)
     }
 
-    pub fn config(&self) -> &Config {
-        &self.config
+    pub fn database(&self) -> Option<PgPool> {
+        self.store.database().cloned()
     }
 
     pub fn refresh(&self) {

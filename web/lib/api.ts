@@ -2,8 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import i18n from "@/app/i18n";
 import { ConnectionInput, Overview } from "@/types/backup";
+import { Credentials, Session } from "@/types/session";
 
 const OVERVIEW_KEY = ["overview"];
+
+export const SESSION_KEY = ["session"];
 
 /** An answer of the server; `message` is a key under `errors` in the translations. */
 class ApiError extends Error {
@@ -44,6 +47,46 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   return body.data;
+}
+
+const post = (body: unknown): RequestInit => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export function useSession() {
+  return useQuery({
+    queryKey: SESSION_KEY,
+    queryFn: () => request<Session>("/api/v1/session"),
+    // Until the server answers, so the page recovers without a reload.
+    refetchInterval: ({ state }) => (state.data ? false : 5_000),
+  });
+}
+
+/** Logs in; with `setup` it first creates the account. */
+export function useLogin(setup: boolean) {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (input: Credentials) => {
+      if (setup) await request<null>("/api/v1/account", post(input));
+      await request<null>("/api/v1/session", post(input));
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: SESSION_KEY }),
+  });
+}
+
+export function useLogout() {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationFn: () => request<null>("/api/v1/session", { method: "DELETE" }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: SESSION_KEY });
+      client.removeQueries({ queryKey: OVERVIEW_KEY });
+    },
+  });
 }
 
 /**

@@ -28,9 +28,11 @@ cd server
 cargo run --release
 ```
 
-Open http://127.0.0.1:8091. **There is no login yet**, so the server only listens on this computer.
+Open http://127.0.0.1:8091. By default the server only listens on this computer and has no login.
 
-To let the local network view it, set `listen = "0.0.0.0:8091"` in `server/config.toml` and allow the port in the firewall. Other computers open it by IP address and can view and press "Check now", but connections can only be changed on the computer that runs the server, through `localhost`. Requests from public addresses are refused. Do not put a reverse proxy in front of it: every visitor would look like this computer.
+To let the local network view it, set `listen = "0.0.0.0:8091"` in `server/config.toml` and allow the port in the firewall. Other computers open it by IP address. Without a login they can view and press "Check now", but connections can only be changed on the computer that runs the server, through `localhost`. Requests from public addresses are always refused. Do not put a reverse proxy in front of it: every visitor would look like this computer.
+
+The [login](#login) needs PostgreSQL. The dashboard uses plain HTTP, so passwords typed on another computer cross the network unencrypted.
 
 ### 3. Add your NAS
 
@@ -55,6 +57,12 @@ DATABASE_URL=postgres://nastool:PASSWORD@localhost:5432/nastool
 The server creates its table at the start and moves an existing `connections.json` there. The key stays in `server/data/secret.key`. The connection to PostgreSQL is not encrypted, so use a database on the same computer.
 
 Backup results are not stored in either case.
+
+### Login
+
+With `DATABASE_URL` set, nothing can be viewed or changed without logging in. Open the dashboard through `localhost` on the computer that runs the server to create the first account; other computers cannot do that. There is one account for everyone.
+
+A login lasts 7 days. After 10 failed logins within 15 minutes, a computer has to wait. If the password is lost, run `DELETE FROM accounts` in the database and create the account again. NAS connections are kept.
 
 ### Other settings
 

@@ -335,6 +335,13 @@ impl Store {
         Ok((store, connections))
     }
 
+    pub fn database(&self) -> Option<&PgPool> {
+        match &self.place {
+            Place::Database(pool) => Some(pool),
+            Place::File(_) => None,
+        }
+    }
+
     pub async fn save(&self, connections: &[Connection]) -> Result<()> {
         let stored = connections
             .iter()
@@ -398,7 +405,7 @@ impl Store {
 
 async fn connect(url: &str) -> sqlx::Result<PgPool> {
     let pool = PgPoolOptions::new()
-        .max_connections(2)
+        .max_connections(5)
         .acquire_timeout(DATABASE_TIMEOUT)
         .connect(url)
         .await?;

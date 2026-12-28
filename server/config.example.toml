@@ -2,8 +2,8 @@
 # except for the last section. NAS connections are added on the web page, not here.
 
 # Address the dashboard is served on. "0.0.0.0:8091" lets the local network view it.
-# There is no login yet, so connections can only be changed on this computer,
-# through localhost, and public addresses are always refused.
+# Without a database there is no login, and connections can only be changed on this
+# computer, through localhost. Public addresses are always refused.
 listen = "127.0.0.1:8091"
 
 # Where the connections and the key for their passwords are stored.

@@ -5,6 +5,7 @@ import {
   DropdownItem,
   DropdownMenu,
   DropdownTrigger,
+  Spinner,
 } from "@heroui/react";
 import clsx from "clsx";
 import NextLink from "next/link";
@@ -12,9 +13,12 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode, type SVGProps } from "react";
 import { useTranslation } from "react-i18next";
 
+import { LoginPage } from "./login-page";
+import { Notice } from "./notice";
 import { ThemeSwitch } from "./theme-switch";
 
 import { siteConfig } from "@/config/site";
+import { useLogout, useSession } from "@/lib/api";
 
 const stroke = (props: SVGProps<SVGSVGElement>) => ({
   width: 18,
@@ -86,7 +90,65 @@ function LanguageMenu({ className }: { className?: string }) {
   );
 }
 
+function LogoutButton({ account }: { account: string }) {
+  const { t } = useTranslation();
+  const logout = useLogout();
+
+  return (
+    <button
+      className="flex max-w-48 items-center gap-1.5 rounded-lg border border-divider bg-default-100 px-3 py-1.5 text-[12.5px] font-medium text-default-600 hover:bg-default-200 disabled:opacity-60"
+      disabled={logout.isPending}
+      type="button"
+      onClick={() => logout.mutate()}
+    >
+      <span className="hidden truncate text-default-400 sm:inline">
+        {account}
+      </span>
+      <span className="shrink-0">{t("sign_out")}</span>
+    </button>
+  );
+}
+
+/** Shows the pages only to people who are logged in, if there are accounts. */
 export function AppShell({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const { data: session, isError } = useSession();
+
+  if (session && (!session.login || session.account)) {
+    return <Shell account={session.account}>{children}</Shell>;
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-default-50 p-4 text-foreground">
+      {session ? (
+        <>
+          <LoginPage
+            key={session.setup ? "setup" : "login"}
+            session={session}
+          />
+          <div className="flex items-center gap-2">
+            <ThemeSwitch />
+            <LanguageMenu className="flex" />
+          </div>
+        </>
+      ) : isError ? (
+        <Notice title={t("server_down")} tone="red">
+          {t("loading_failed")}
+        </Notice>
+      ) : (
+        <Spinner />
+      )}
+    </div>
+  );
+}
+
+function Shell({
+  account,
+  children,
+}: {
+  account?: string | null;
+  children: ReactNode;
+}) {
   const [navOpen, setNavOpen] = useState(false);
   const pathname = usePathname().replace(/(.)\/$/, "$1");
   const { t } = useTranslation();
@@ -185,6 +247,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="flex-1" />
           <ThemeSwitch className="hidden sm:flex" />
           <LanguageMenu className="hidden sm:flex" />
+          {account && <LogoutButton account={account} />}
         </header>
 
         <div className="flex-1 overflow-auto p-4 sm:p-6">{children}</div>
