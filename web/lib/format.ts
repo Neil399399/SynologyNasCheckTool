@@ -28,6 +28,9 @@ export function siteLabel(site: { company: string; location: string }) {
   return [site.company, site.location].filter(Boolean).join(" · ");
 }
 
+/** Anchor of the card on the NAS status page. */
+export const cardId = (nas: { id: number }) => `nas-${nas.id}`;
+
 export function addressText({ address }: { address: Address }) {
   return address.type === "lan"
     ? `${address.host}:${address.port}`

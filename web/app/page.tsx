@@ -8,7 +8,7 @@ import { BackupTable } from "@/components/backup-table";
 import { Notice } from "@/components/notice";
 import { OverviewGate } from "@/components/overview-gate";
 import { StatCard } from "@/components/stat-card";
-import { siteLabel } from "@/lib/format";
+import { cardId, siteLabel } from "@/lib/format";
 import {
   hardwareProblems,
   isAbnormal,
@@ -51,7 +51,7 @@ function HardwareProblem({ nas }: { nas: NasStatus }) {
       {problems.map((problem, index) => (
         <div key={index}>{problem}</div>
       ))}
-      <Link className="font-semibold underline" href="/health">
+      <Link className="font-semibold underline" href={`/health#${cardId(nas)}`}>
         {t("see_details")}
       </Link>
     </Notice>

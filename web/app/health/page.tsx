@@ -8,7 +8,13 @@ import { DsmLink } from "@/components/dsm-link";
 import { SearchIcon } from "@/components/icons/searchIcon";
 import { OverviewGate, RefreshButton } from "@/components/overview-gate";
 import { StatusBadge } from "@/components/status-badge";
-import { addressText, formatBytes, formatTime, siteLabel } from "@/lib/format";
+import {
+  addressText,
+  cardId,
+  formatBytes,
+  formatTime,
+  siteLabel,
+} from "@/lib/format";
 import {
   diskReasons,
   hardwareProblems,
@@ -255,7 +261,7 @@ function SystemFacts({ details }: { details: HardwareDetails }) {
   );
 }
 
-function HardwareCard({ nas }: { nas: NasStatus }) {
+function HardwareCard({ nas, marked }: { nas: NasStatus; marked: boolean }) {
   const { t } = useTranslation();
   const { hardware } = nas;
   const { details, stale } = hardware;
@@ -274,7 +280,10 @@ function HardwareCard({ nas }: { nas: NasStatus }) {
         : "hardware_pending";
 
   return (
-    <section className="flex flex-col gap-4 rounded-2xl border border-divider bg-content1 p-4 shadow-sm sm:p-5">
+    <section
+      className={`flex scroll-mt-20 flex-col gap-4 rounded-2xl border bg-content1 p-4 shadow-sm sm:p-5 ${marked ? "border-primary ring-2 ring-primary/40" : "border-divider"}`}
+      id={cardId(nas)}
+    >
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <h2 className="break-words text-[15px] font-bold">
@@ -370,6 +379,16 @@ function matches(nas: NasStatus, search: string) {
 function Health({ data }: { data: Overview }) {
   const { t } = useTranslation();
   const [search, setSearch] = React.useState("");
+  const [target, setTarget] = React.useState("");
+
+  // The cards only exist once the data is loaded, too late for the browser's own jump.
+  React.useEffect(() => {
+    const id = window.location.hash.slice(1);
+
+    setTarget(id);
+    document.getElementById(id)?.scrollIntoView();
+  }, []);
+
   const list = data.nas
     .filter((nas) => matches(nas, search))
     .sort((a, b) => rank(a) - rank(b));
@@ -395,7 +414,11 @@ function Health({ data }: { data: Overview }) {
       )}
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
         {list.map((nas) => (
-          <HardwareCard key={nas.id} nas={nas} />
+          <HardwareCard
+            key={nas.id}
+            marked={cardId(nas) === target}
+            nas={nas}
+          />
         ))}
       </div>
     </>
