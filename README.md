@@ -92,6 +92,10 @@ The worst tasks come first:
 - If a NAS refuses the login, scheduled reads of it pause until you edit the connection, press "Check now" or restart, to avoid triggering auto block.
 - Backup results are kept in memory only; after a restart every NAS is read again.
 
+### NAS that are off
+
+A NAS that does not answer is shown as "Off" instead of "Cannot read" if the power schedule read from it says it should be off now. It then has 15 minutes to start before it counts as unreadable. This needs one successful check since the server started, and the NAS and the server in the same time zone. Its tasks keep their last status and can still become overdue.
+
 ### NAS health
 
 - A disk, storage pool or volume is only "Healthy" if DSM reports a known healthy code. An unrecognized code shows as "Unknown" with its raw text.

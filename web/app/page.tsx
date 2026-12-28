@@ -37,7 +37,8 @@ function HardwareProblem({ nas }: { nas: NasStatus }) {
   const { details, stale } = nas.hardware;
 
   // Old findings are not repeated here; the lost connection is reported instead.
-  if (!details || stale) return null;
+  // That does not happen for a NAS that is off, and its disks are not fixed by that.
+  if (!details || (stale && nas.state !== "powered_off")) return null;
   const problems = hardwareProblems(details, t);
 
   if (problems.length === 0) return null;
@@ -65,6 +66,7 @@ function Dashboard({ data }: { data: Overview }) {
   ).length;
   const normal = data.tasks.length - abnormal - attention;
   const readable = data.nas.filter((nas) => nas.state === "ok").length;
+  const off = data.nas.filter((nas) => nas.state === "powered_off").length;
   const problems = data.nas.filter(
     (nas) => nas.state === "unreachable" || nas.state === "partial",
   );
@@ -106,9 +108,14 @@ function Dashboard({ data }: { data: Overview }) {
         />
         <StatCard
           label={t("nas_readable")}
-          sub={t("nas_readable_sub", { minutes: data.interval_minutes })}
+          sub={[
+            t("nas_readable_sub", { minutes: data.interval_minutes }),
+            off > 0 && t("nas_readable_off", { count: off }),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
           tone={problems.length > 0 ? "red" : "indigo"}
-          value={`${readable}/${data.nas.length}`}
+          value={`${readable}/${data.nas.length - off}`}
         />
       </div>
       {problems.map((nas) => (

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{Local, TimeZone, Utc};
 use serde::Serialize;
 use sqlx::postgres::PgPool;
 use tokio::sync::Notify;
@@ -41,6 +41,8 @@ struct Entry {
 struct State {
     collecting: bool,
     checked_at: Option<i64>,
+    /// When the NAS last answered.
+    answered_at: Option<i64>,
     error: Option<String>,
     /// The NAS refused the login. Scheduled reads pause, so auto block is not triggered.
     login_rejected: bool,
@@ -114,7 +116,7 @@ pub struct NasView {
     pub location: String,
     pub address: Address,
     pub user: String,
-    /// "ok", "partial", "unreachable" or "pending".
+    /// "ok", "partial", "unreachable", "powered_off" (by its own schedule) or "pending".
     pub state: &'static str,
     pub collecting: bool,
     pub login_rejected: bool,
@@ -389,6 +391,10 @@ impl State {
         self.checked_at = Some(now);
         self.login_rejected =
             matches!(&result, Err(Error::Api { method, .. }) if method == "login");
+        // Any DSM error is an answer too.
+        if matches!(&result, Ok(_) | Err(Error::Api { .. })) {
+            self.answered_at = Some(now);
+        }
         match result {
             Ok(report) => {
                 self.error = None;
@@ -400,11 +406,24 @@ impl State {
         }
     }
 
+    /// The NAS does not answer because its power schedule turned it off.
+    fn powered_off(&self, now: i64) -> bool {
+        let (Some(_), Some(hardware), Some(answered_at)) =
+            (&self.error, &self.hardware.data, self.answered_at)
+        else {
+            return false;
+        };
+        let now = Local.timestamp_opt(now, 0).single();
+        now.is_some_and(|now| hardware::scheduled_off(hardware, &now, answered_at))
+    }
+
     fn is_stale<T>(&self, package: &Package<T>, now: i64, max_age: i64) -> bool {
         self.error.is_some() || package.error.is_some() || now - package.read_at > max_age
     }
 
     fn tasks(&self, config: &Config, connection: &Connection, now: i64, max_age: i64) -> Vec<Task> {
+        // Nothing can have changed while the NAS is off. Overdue tasks still show.
+        let off = self.powered_off(now);
         let context = |stale| Context {
             config,
             connection,
@@ -414,12 +433,18 @@ impl State {
         let mut tasks = Vec::new();
         let package = &self.hyper_backup;
         if let Some(data) = &package.data {
-            let context = context(self.is_stale(package, now, max_age));
+            let context = context(match off {
+                true => package.error.is_some(),
+                false => self.is_stale(package, now, max_age),
+            });
             tasks.extend(status::hyper_backup_tasks(&context, data));
         }
         let package = &self.active_backup;
         if let Some(data) = &package.data {
-            let context = context(self.is_stale(package, now, max_age));
+            let context = context(match off {
+                true => package.error.is_some(),
+                false => self.is_stale(package, now, max_age),
+            });
             tasks.extend(status::active_backup_tasks(&context, data));
         }
         tasks
@@ -440,7 +465,10 @@ impl State {
         };
         let failed =
             |package: &PackageView| package.error.is_some() || !package.warnings.is_empty();
-        let state = if self.error.is_some() {
+        let off = self.powered_off(now);
+        let state = if off {
+            "powered_off"
+        } else if self.error.is_some() {
             "unreachable"
         } else if self.checked_at.is_none() {
             "pending"
@@ -458,7 +486,7 @@ impl State {
             state,
             collecting: self.collecting,
             login_rejected: self.login_rejected,
-            error: self.error.clone(),
+            error: self.error.clone().filter(|_| !off),
             checked_at: self.checked_at,
             hyper_backup,
             active_backup,
@@ -524,6 +552,38 @@ mod tests {
         state.apply(Err(Error::Unreachable("down".into())), NOW + 60);
         let hardware = view(&state, NOW + 60).hardware;
         assert!(hardware.stale && hardware.details.is_some());
+    }
+
+    #[test]
+    fn a_scheduled_shutdown_is_not_a_lost_nas() {
+        let mut state = State::default();
+        let mut good = good();
+        // Turned off at the minute of NOW, every day, and never on.
+        let time = Local.timestamp_opt(NOW, 0).unwrap();
+        let task = json!({"enabled": true, "weekdays": "0,1,2,3,4,5,6",
+            "hour": chrono::Timelike::hour(&time), "min": chrono::Timelike::minute(&time)});
+        good.hardware = Section::Read(Hardware {
+            storage: json!({"disks": [{"status": "normal"}]}),
+            system: None,
+            utilization: None,
+            power_schedule: Some(json!({"poweron_tasks": [], "poweroff_tasks": [task]})),
+            warnings: Vec::new(),
+        });
+        state.apply(Ok(good), NOW - 600);
+        assert_eq!(view(&state, NOW + 60).state, "ok");
+        state.apply(Err(Error::Unreachable("down".into())), NOW + 60);
+        let nas = view(&state, NOW + 7200);
+        assert_eq!((nas.state, nas.error), ("powered_off", None));
+        assert_eq!(health(&state, NOW + 7200), Health::Ok);
+
+        // A NAS that refuses the login is not off.
+        let refused = Error::Api {
+            api: "A".into(),
+            method: "login".into(),
+            code: 400,
+        };
+        state.apply(Err(refused), NOW + 1800);
+        assert_eq!(view(&state, NOW + 7200).state, "unreachable");
     }
 
     #[test]

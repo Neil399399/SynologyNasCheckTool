@@ -38,6 +38,7 @@ export const NAS_TONE: Record<NasStatus["state"], BadgeTone> = {
   ok: "green",
   partial: "amber",
   unreachable: "red",
+  powered_off: "gray",
   pending: "gray",
 };
 

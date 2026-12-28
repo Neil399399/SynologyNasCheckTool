@@ -69,6 +69,8 @@ const en = {
   nas_health: "NAS health",
   hardware_problem: "Hardware or storage needs attention",
   hardware_stale: "Old data, cannot be confirmed now",
+  hardware_before_off: "Before the scheduled shutdown",
+  nas_readable_off: "{{count}} turned off by schedule",
   hardware_missing: "This NAS does not provide disk information.",
   hardware_pending: "Waiting for the first check…",
   hardware_failed: "Could not be read.",
@@ -265,6 +267,7 @@ const en = {
     ok: "Normal",
     partial: "Partly readable",
     unreachable: "Cannot read",
+    powered_off: "Off",
     pending: "Waiting",
   },
   package_state: {
@@ -346,6 +349,8 @@ const zh: typeof en = {
   nas_health: "NAS 狀態",
   hardware_problem: "硬碟或儲存空間需要注意",
   hardware_stale: "舊資料，目前無法確認",
+  hardware_before_off: "排程關機前的資料",
+  nas_readable_off: "{{count}} 台依排程關機",
   hardware_missing: "這台 NAS 沒有提供硬碟資訊。",
   hardware_pending: "等待第一次檢查…",
   hardware_failed: "讀取失敗。",
@@ -537,6 +542,7 @@ const zh: typeof en = {
     ok: "正常",
     partial: "部分讀不到",
     unreachable: "讀不到",
+    powered_off: "關機",
     pending: "等待中",
   },
   package_state: {

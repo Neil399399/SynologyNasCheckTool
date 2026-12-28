@@ -13,6 +13,7 @@ import {
   diskReasons,
   hardwareProblems,
   LEVEL_TONE,
+  NAS_TONE,
   spaceName,
   spaceReasons,
 } from "@/lib/health";
@@ -258,6 +259,7 @@ function HardwareCard({ nas }: { nas: NasStatus }) {
   const { t } = useTranslation();
   const { hardware } = nas;
   const { details, stale } = hardware;
+  const off = nas.state === "powered_off";
   const errors = [nas.error, hardware.error, ...hardware.warnings].filter(
     Boolean,
   );
@@ -285,7 +287,12 @@ function HardwareCard({ nas }: { nas: NasStatus }) {
             {t("open_dsm")}
           </DsmLink>
         </div>
-        {stale || errors.length > 0 ? (
+        {off ? (
+          <StatusBadge
+            label={t("nas_state.powered_off")}
+            tone={NAS_TONE.powered_off}
+          />
+        ) : stale || errors.length > 0 ? (
           <StatusBadge label={t("health.stale")} tone="red" />
         ) : (
           details && <LevelBadge level={details.level} stale={false} />
@@ -324,7 +331,8 @@ function HardwareCard({ nas }: { nas: NasStatus }) {
           {hardware.read_at && (
             <p className="mt-auto text-[12px] text-default-500">
               {t("checked")} {formatTime(hardware.read_at)}
-              {stale && ` · ${t("hardware_stale")}`}
+              {stale &&
+                ` · ${t(off ? "hardware_before_off" : "hardware_stale")}`}
             </p>
           )}
         </>
@@ -336,8 +344,10 @@ function HardwareCard({ nas }: { nas: NasStatus }) {
 }
 
 /** Unreadable first, then the worst level. */
-function rank({ hardware, error }: NasStatus) {
-  if (error || hardware.error || hardware.stale) return -1;
+function rank({ hardware, error, state }: NasStatus) {
+  const lost = hardware.stale && state !== "powered_off";
+
+  if (error || hardware.error || lost) return -1;
 
   return hardware.details
     ? LEVELS.indexOf(hardware.details.level)

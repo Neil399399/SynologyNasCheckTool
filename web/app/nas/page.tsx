@@ -57,8 +57,8 @@ type Dialog =
 function Packages({ nas }: { nas: NasStatus }) {
   const { t } = useTranslation();
 
-  // While the NAS is unreachable, an earlier "read" is not current.
-  if (nas.state === "unreachable") {
+  // While the NAS does not answer, an earlier "read" is not current.
+  if (nas.state === "unreachable" || nas.state === "powered_off") {
     return (
       <span className="text-[13px] text-default-500">
         {t("cannot_determine")}

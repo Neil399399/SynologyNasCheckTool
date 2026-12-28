@@ -141,7 +141,8 @@ export interface NasStatus {
   location: string;
   address: Address;
   user: string;
-  state: "ok" | "partial" | "unreachable" | "pending";
+  /** "powered_off": silent because its own power schedule turned it off. */
+  state: "ok" | "partial" | "unreachable" | "powered_off" | "pending";
   collecting: boolean;
   login_rejected: boolean;
   error: string | null;

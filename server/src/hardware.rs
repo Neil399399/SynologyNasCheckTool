@@ -3,6 +3,7 @@
 //! These are internal DSM APIs. Only "normal" is confirmed by published responses, so a
 //! code that is not recognized is never shown as healthy and always keeps its raw text.
 
+use chrono::{DateTime, Datelike, TimeZone, Timelike};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -221,6 +222,45 @@ fn power_tasks(schedule: &Value) -> Option<Vec<PowerTask>> {
         }
     }
     Some(tasks)
+}
+
+/// Minutes a NAS may take to shut down or to start.
+const SHUTDOWN_MINUTES: i64 = 10;
+const START_MINUTES: i64 = 15;
+
+/// Whether the schedule explains why the NAS does not answer. `last_answer` is when it
+/// last did: a NAS that was still up after its shutdown time is not off because of it.
+/// Assumes the clock of the NAS is in the time zone of `now`.
+pub fn scheduled_off<Tz: TimeZone>(
+    hardware: &Hardware,
+    now: &DateTime<Tz>,
+    last_answer: i64,
+) -> bool {
+    const WEEK: i64 = 7 * 24 * 60;
+    let tasks = hardware.power_schedule.as_ref().and_then(power_tasks);
+    let minute_of_week = |day: i64, hour: i64, minute: i64| (day * 24 + hour) * 60 + minute;
+    let this_minute = minute_of_week(
+        now.weekday().num_days_from_sunday().into(),
+        now.hour().into(),
+        now.minute().into(),
+    );
+    // How many minutes ago each task last took effect, and whether it was a shutdown.
+    let last = tasks
+        .iter()
+        .flatten()
+        .filter(|task| task.enabled)
+        .flat_map(|task| {
+            let delay = if task.on { START_MINUTES } else { 0 };
+            task.weekdays.iter().map(move |day| {
+                let time = minute_of_week(*day, task.hour, task.minute) + delay;
+                ((this_minute - time).rem_euclid(WEEK), task.on)
+            })
+        })
+        .min();
+    last.is_some_and(|(minutes_ago, on)| {
+        let shutdown = now.timestamp() - minutes_ago * 60;
+        !on && last_answer <= shutdown + SHUTDOWN_MINUTES * 60
+    })
 }
 
 fn items<'a>(storage: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
@@ -444,6 +484,38 @@ mod tests {
             schedule["poweron_tasks"][0][key] = value;
             assert_eq!(power_tasks(&schedule), None);
         }
+    }
+
+    #[test]
+    fn the_schedule_explains_a_silent_nas() {
+        let task = |hour: i64, weekdays: &str, enabled: bool| json!({"enabled": enabled, "hour": hour, "min": 0, "weekdays": weekdays});
+        // 2026-12-28 is a Monday.
+        let at = |day: u32, hour: u32, minute: u32| {
+            let time = chrono::Utc.with_ymd_and_hms(2026, 12, day, hour, minute, 0);
+            time.unwrap()
+        };
+        let mut nas = hardware(json!({}));
+        let evening = at(28, 21, 50).timestamp();
+        assert!(!scheduled_off(&nas, &at(28, 23, 0), evening));
+
+        // On from 8 to 22 on working days.
+        nas.power_schedule = Some(json!({
+            "poweron_tasks": [task(8, "1,2,3,4,5", true)],
+            "poweroff_tasks": [task(22, "1,2,3,4,5", true), task(12, "1", false)]}));
+        let off = |now, last_answer| scheduled_off(&nas, &now, last_answer);
+        assert!(!off(at(28, 21, 59), evening));
+        assert!(off(at(28, 22, 0), evening));
+        // The next morning it gets some time to start, then it counts as missing.
+        assert!(off(at(29, 8, 14), evening));
+        assert!(!off(at(29, 8, 15), evening));
+        // A disabled shutdown explains nothing.
+        assert!(!off(at(28, 13, 0), at(28, 11, 50).timestamp()));
+        // Over the weekend, also when a new week begins.
+        let friday = at(25, 21, 50).timestamp();
+        assert!(off(at(27, 0, 0), friday) && off(at(28, 7, 0), friday));
+        // Still answering during the shutdown, or turned on again by hand.
+        assert!(off(at(28, 23, 0), at(28, 22, 5).timestamp()));
+        assert!(!off(at(28, 23, 0), at(28, 22, 30).timestamp()));
     }
 
     #[test]
