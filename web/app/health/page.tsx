@@ -1,12 +1,14 @@
 "use client";
 
+import { Input } from "@heroui/react";
 import React from "react";
 import { useTranslation } from "react-i18next";
 
 import { DsmLink } from "@/components/dsm-link";
+import { SearchIcon } from "@/components/icons/searchIcon";
 import { OverviewGate, RefreshButton } from "@/components/overview-gate";
 import { StatusBadge } from "@/components/status-badge";
-import { formatBytes, formatTime, siteLabel } from "@/lib/format";
+import { addressText, formatBytes, formatTime, siteLabel } from "@/lib/format";
 import {
   diskReasons,
   hardwareProblems,
@@ -289,18 +291,43 @@ function rank({ hardware, error }: NasStatus) {
     : LEVELS.length;
 }
 
+function matches(nas: NasStatus, search: string) {
+  const { details } = nas.hardware;
+  const text = [
+    siteLabel(nas),
+    addressText(nas),
+    details?.model,
+    details?.dsm_version,
+    ...(details?.disks.map((disk) => disk.model) ?? []),
+  ];
+
+  return text.join("\n").toLowerCase().includes(search.trim().toLowerCase());
+}
+
 function Health({ data }: { data: Overview }) {
   const { t } = useTranslation();
-  const list = [...data.nas].sort((a, b) => rank(a) - rank(b));
+  const [search, setSearch] = React.useState("");
+  const list = data.nas
+    .filter((nas) => matches(nas, search))
+    .sort((a, b) => rank(a) - rank(b));
 
   return (
     <>
-      <div className="flex">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <Input
+          isClearable
+          aria-label={t("search_health")}
+          className="w-full shrink-0 sm:w-80"
+          placeholder={t("search_health")}
+          startContent={<SearchIcon />}
+          value={search}
+          onValueChange={setSearch}
+        />
         <RefreshButton data={data} />
       </div>
       {list.length === 0 && (
         <p className="py-10 text-center text-sm text-default-500">
-          {t("no_connections")}
+          {t(data.nas.length > 0 ? "no_match_nas" : "no_connections")}
         </p>
       )}
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">

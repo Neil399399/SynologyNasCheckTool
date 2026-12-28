@@ -28,6 +28,7 @@ import {
 } from "@/components/tableStyles";
 import { TimeCell } from "@/components/time-cell";
 import { useSession } from "@/lib/api";
+import { addressText } from "@/lib/format";
 import { nasProblems, NAS_TONE } from "@/lib/health";
 import { NasStatus, Overview, PackageStatus } from "@/types/backup";
 
@@ -52,12 +53,6 @@ type Column = (typeof COLUMNS)[number];
 type Dialog =
   | { type: "edit" | "delete"; nas: NasStatus }
   | { type: "add" | "batch" };
-
-function addressText({ address }: NasStatus) {
-  return address.type === "lan"
-    ? `${address.host}:${address.port}`
-    : address.id;
-}
 
 function Packages({ nas }: { nas: NasStatus }) {
   const { t } = useTranslation();
@@ -213,7 +208,7 @@ function Connections({ data }: { data: Overview }) {
       .toLowerCase()
       .includes(search.trim().toLowerCase()),
   );
-  const empty = t(data.nas.length > 0 ? "no_match" : "no_connections");
+  const empty = t(data.nas.length > 0 ? "no_match_nas" : "no_connections");
   const cell = (nas: NasStatus, column: Column) => (
     <Cell column={column} nas={nas} now={now} open={setDialog} />
   );

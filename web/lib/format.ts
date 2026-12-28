@@ -28,6 +28,12 @@ export function siteLabel(site: { company: string; location: string }) {
   return [site.company, site.location].filter(Boolean).join(" · ");
 }
 
+export function addressText({ address }: { address: Address }) {
+  return address.type === "lan"
+    ? `${address.host}:${address.port}`
+    : address.id;
+}
+
 /** The sign-in page of DSM. */
 export function dsmUrl(address: Address) {
   if (address.type === "quickconnect") {
