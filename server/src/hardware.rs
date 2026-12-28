@@ -17,6 +17,8 @@ pub struct Hardware {
     pub system: Option<Value>,
     /// CPU and memory at the moment of reading. DSM sometimes refuses this one.
     pub utilization: Option<Value>,
+    /// Not every model has one, and it says nothing about the health of the NAS.
+    pub power_schedule: Option<Value>,
     pub warnings: Vec<String>,
 }
 
@@ -46,10 +48,15 @@ pub async fn read(client: &DsmClient) -> Result<Hardware> {
         .call("SYNO.Core.System.Utilization", "get", json!({}))
         .await
         .ok();
+    let power_schedule = client
+        .call("SYNO.Core.Hardware.PowerSchedule", "load", json!({}))
+        .await
+        .ok();
     Ok(Hardware {
         storage,
         system,
         utilization,
+        power_schedule,
         warnings,
     })
 }
@@ -94,6 +101,19 @@ pub struct Details {
     pub volumes: Vec<Space>,
     pub pools: Vec<Space>,
     pub disks: Vec<Disk>,
+    /// `None` if it could not be read, which is not the same as no schedule.
+    pub power_schedule: Option<Vec<PowerTask>>,
+}
+
+/// Turns the NAS on or off at a time of its own clock.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct PowerTask {
+    pub on: bool,
+    pub enabled: bool,
+    pub hour: i64,
+    pub minute: i64,
+    /// 0 is Sunday.
+    pub weekdays: Vec<i64>,
 }
 
 /// A volume or a storage pool.
@@ -133,6 +153,7 @@ pub fn details(hardware: &Hardware, volume_full_percent: u32) -> Details {
         storage,
         system,
         utilization,
+        power_schedule,
         ..
     } = hardware;
     let system = system.as_ref().unwrap_or(&Value::Null);
@@ -175,7 +196,31 @@ pub fn details(hardware: &Hardware, volume_full_percent: u32) -> Details {
         volumes,
         pools,
         disks,
+        power_schedule: power_schedule.as_ref().and_then(power_tasks),
     }
+}
+
+/// Anything unexpected makes the whole schedule unknown, so that no task is left out.
+fn power_tasks(schedule: &Value) -> Option<Vec<PowerTask>> {
+    let mut tasks = Vec::new();
+    for (key, on) in [("poweron_tasks", true), ("poweroff_tasks", false)] {
+        for task in schedule[key].as_array()? {
+            let weekdays = task["weekdays"].as_str()?.split(',');
+            let mut weekdays = weekdays
+                .map(|day| day.trim().parse().ok().filter(|day| (0..7).contains(day)))
+                .collect::<Option<Vec<i64>>>()?;
+            weekdays.sort_unstable();
+            weekdays.dedup();
+            tasks.push(PowerTask {
+                on,
+                enabled: task["enabled"].as_bool()?,
+                hour: number(&task["hour"]).filter(|hour| (0..24).contains(hour))?,
+                minute: number(&task["min"]).filter(|minute| (0..60).contains(minute))?,
+                weekdays,
+            });
+        }
+    }
+    Some(tasks)
 }
 
 fn items<'a>(storage: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
@@ -318,6 +363,7 @@ mod tests {
             storage,
             system: None,
             utilization: None,
+            power_schedule: None,
             warnings: Vec::new(),
         }
     }
@@ -372,6 +418,32 @@ mod tests {
         assert_eq!(volume("degrade", "1").level, Level::Critical);
         assert_eq!(volume("background", "1").level, Level::Busy);
         assert_eq!(volume("degrade", "1").codes, ["status=degrade"]);
+    }
+
+    #[test]
+    fn an_unclear_power_schedule_is_not_an_empty_one() {
+        let task = json!({"enabled": true, "hour": 8, "min": 5, "weekdays": "1,0"});
+        let schedule = json!({"poweron_tasks": [task], "poweroff_tasks": []});
+        let expected = PowerTask {
+            on: true,
+            enabled: true,
+            hour: 8,
+            minute: 5,
+            weekdays: vec![0, 1],
+        };
+        assert_eq!(power_tasks(&schedule), Some(vec![expected]));
+        let none = json!({"poweron_tasks": [], "poweroff_tasks": []});
+        assert_eq!(power_tasks(&none), Some(vec![]));
+        assert_eq!(power_tasks(&json!({"poweron_tasks": []})), None);
+        for (key, value) in [
+            ("weekdays", json!("7")),
+            ("hour", json!(24)),
+            ("enabled", json!(1)),
+        ] {
+            let mut schedule = schedule.clone();
+            schedule["poweron_tasks"][0][key] = value;
+            assert_eq!(power_tasks(&schedule), None);
+        }
     }
 
     #[test]

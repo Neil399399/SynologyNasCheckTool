@@ -516,6 +516,7 @@ mod tests {
             storage: json!({"disks": [{"status": "normal"}]}),
             system: None,
             utilization: None,
+            power_schedule: None,
             warnings: Vec::new(),
         });
         state.apply(Ok(good), NOW);

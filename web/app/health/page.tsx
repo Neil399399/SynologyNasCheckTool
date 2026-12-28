@@ -22,6 +22,7 @@ import {
   Level,
   NasStatus,
   Overview,
+  PowerTask,
   Space,
 } from "@/types/backup";
 
@@ -174,6 +175,55 @@ function DiskRow({ disk, stale }: { disk: Disk; stale: boolean }) {
   );
 }
 
+function PowerRow({ task }: { task: PowerTask }) {
+  const { t } = useTranslation();
+  const days =
+    task.weekdays.length === 7
+      ? t("every_day")
+      : task.weekdays.map((day) => t(`weekday.${day}`)).join(t("list_comma"));
+  const time = [task.hour, task.minute]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
+
+  return (
+    <li
+      className={`flex items-center gap-3 px-3.5 py-2.5 text-[13.5px] ${task.enabled ? "" : "text-default-400"}`}
+    >
+      <span className="shrink-0 font-semibold">
+        {t(task.on ? "power_on" : "power_off")}
+      </span>
+      <span className="min-w-0 flex-1 text-[12.5px]">
+        {days}
+        {!task.enabled && ` · ${t("disabled")}`}
+      </span>
+      <span className="font-mono">{time}</span>
+    </li>
+  );
+}
+
+function PowerSchedule({ tasks }: { tasks: PowerTask[] | null }) {
+  const { t } = useTranslation();
+
+  if (!tasks) {
+    return (
+      <div>
+        <h3 className="mb-2 text-[13px] font-bold">{t("power_schedule")}</h3>
+        <p className="text-[13px] text-default-500">
+          {t("power_schedule_unknown")}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <Group empty={tasks.length === 0} title={t("power_schedule")}>
+      {tasks.map((task, index) => (
+        <PowerRow key={index} task={task} />
+      ))}
+    </Group>
+  );
+}
+
 function SystemFacts({ details }: { details: HardwareDetails }) {
   const { t } = useTranslation();
   const show = (value: number | null, unit: string) =>
@@ -268,6 +318,9 @@ function HardwareCard({ nas }: { nas: NasStatus }) {
               <DiskRow key={index} disk={disk} stale={stale} />
             ))}
           </Group>
+          {details.power_schedule !== undefined && (
+            <PowerSchedule tasks={details.power_schedule} />
+          )}
           {hardware.read_at && (
             <p className="mt-auto text-[12px] text-default-500">
               {t("checked")} {formatTime(hardware.read_at)}

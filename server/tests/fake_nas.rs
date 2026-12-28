@@ -42,6 +42,7 @@ impl Default for Nas {
                 "SYNO.Storage.CGI.Storage",
                 "SYNO.DSM.Info",
                 "SYNO.Core.System.Utilization",
+                "SYNO.Core.Hardware.PowerSchedule",
             ],
             errors: HashMap::new(),
             reject_new_fields: false,
@@ -110,6 +111,8 @@ async fn reply(State(nas): State<Nas>, Form(form): Form<HashMap<String, String>>
         (_, "getinfo") => json!({"model": "DS918+", "serial": "SECRET", "temperature": 40}),
         (_, "get") => json!({"cpu": {"user_load": 4, "system_load": 2, "other_load": 3},
             "memory": {"real_usage": 24}}),
+        ("SYNO.Core.Hardware.PowerSchedule", "load") => json!({"poweroff_tasks": [],
+            "poweron_tasks": [{"enabled": true, "hour": 7, "min": 30, "weekdays": "1,2,3,4,5"}]}),
         _ => return fail(103),
     };
     Json(json!({"success": true, "data": data}))
@@ -184,8 +187,11 @@ async fn reads_the_nas_itself_without_serial_numbers() {
     let details = hardware::details(hardware, 90);
     assert_eq!(details.level, Level::Ok);
     assert_eq!(details.cpu_percent, Some(9));
+    assert_eq!(details.power_schedule.unwrap()[0].hour, 7);
 
-    // CPU load is optional, the storage state is not.
+    // CPU load and power schedule are optional, the storage state is not.
+    nas.apis
+        .retain(|name| *name != "SYNO.Core.Hardware.PowerSchedule");
     nas.errors
         .insert(("SYNO.Core.System.Utilization", "get"), 1055);
     assert!(read(nas.clone()).await.is_complete());

@@ -85,6 +85,16 @@ export interface Disk {
   life_too_low: boolean;
 }
 
+export interface PowerTask {
+  /** Turns the NAS on, otherwise off. */
+  on: boolean;
+  enabled: boolean;
+  hour: number;
+  minute: number;
+  /** 0 is Sunday. */
+  weekdays: number[];
+}
+
 export interface HardwareDetails {
   level: Level;
   model: string | null;
@@ -98,6 +108,8 @@ export interface HardwareDetails {
   volumes: Space[];
   pools: Space[];
   disks: Disk[];
+  /** Null if it could not be read. Missing until the server is updated. */
+  power_schedule?: PowerTask[] | null;
 }
 
 export interface HardwareStatus extends PackageStatus {
