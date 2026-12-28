@@ -28,7 +28,9 @@ cd server
 cargo run --release
 ```
 
-Open http://127.0.0.1:8091. **There is no login yet**, so the server only listens on this computer. If you change `listen` to another address, connections can be viewed but not changed.
+Open http://127.0.0.1:8091. **There is no login yet**, so the server only listens on this computer.
+
+To let the local network view it, set `listen = "0.0.0.0:8091"` in `server/config.toml` and allow the port in the firewall. Other computers open it by IP address and can view and press "Check now", but connections can only be changed on the computer that runs the server, through `localhost`. Requests from public addresses are refused. Do not put a reverse proxy in front of it: every visitor would look like this computer.
 
 ### 3. Add your NAS
 

@@ -163,7 +163,7 @@ const en = {
     not_found: "This connection no longer exists. Reload the page.",
     save_failed: "The server could not save the change. See its log.",
     edit_disabled:
-      "Connections can only be changed while the server listens on localhost, because there is no login yet.",
+      "There is no login yet, so connections can only be changed on the computer that runs the server, by opening the dashboard through localhost.",
     host_not_allowed: "Open the dashboard by IP address or localhost.",
     rows_invalid: "Some rows were refused.",
     no_answer: "The server does not answer.",
@@ -374,7 +374,7 @@ const zh: typeof en = {
     not_found: "這個連線已不存在，請重新整理頁面。",
     save_failed: "server 無法儲存變更，請查看 server 的訊息。",
     edit_disabled:
-      "目前沒有登入功能，所以只有 server 監聽 localhost 時才能修改連線。",
+      "目前沒有登入功能，所以只能在執行 server 的電腦上，用 localhost 開啟儀表板來修改連線。",
     host_not_allowed: "請用 IP 或 localhost 開啟儀表板。",
     rows_invalid: "有些列被拒絕。",
     no_answer: "server 沒有回應。",

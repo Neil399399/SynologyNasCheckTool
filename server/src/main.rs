@@ -1,11 +1,11 @@
 //! Serves the backup status API and the built dashboard.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use axum::extract::{Path, Request, State};
+use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::uri::Authority;
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
@@ -79,10 +79,38 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         .route("/healthz", get(async || Json(json!({"healthz": "ok"}))))
         .nest("/api/v1", api)
-        .fallback_service(ServeDir::new(web_dir));
+        .fallback_service(ServeDir::new(web_dir))
+        .layer(middleware::from_fn(check_peer));
     tracing::info!("listening on http://{listen}");
+    let app = app.into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+/// There is no login, so the dashboard never answers the internet, even if a
+/// firewall or router lets a request through.
+async fn check_peer(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if is_lan(peer.ip()) {
+        next.run(request).await
+    } else {
+        fail(StatusCode::FORBIDDEN, "peer_not_allowed")
+    }
+}
+
+fn is_lan(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
+}
+
+/// Without a login, only people at this computer may change connections.
+fn can_edit(peer: SocketAddr) -> bool {
+    peer.ip().to_canonical().is_loopback()
 }
 
 /// Stops DNS rebinding: a website whose name suddenly points to this computer could
@@ -109,8 +137,11 @@ fn ok(data: impl Serialize) -> Json<Value> {
     Json(json!({"code": 200, "msg": "ok", "data": data}))
 }
 
-async fn backups(State(collector): State<Arc<Collector>>) -> Json<Value> {
-    ok(collector.overview(Utc::now().timestamp()))
+async fn backups(
+    State(collector): State<Arc<Collector>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+) -> Json<Value> {
+    ok(collector.overview(Utc::now().timestamp(), can_edit(peer)))
 }
 
 async fn refresh(State(collector): State<Arc<Collector>>) -> Json<Value> {
@@ -125,9 +156,10 @@ fn fail(status: StatusCode, key: &str) -> Response {
 
 fn change(
     collector: &Arc<Collector>,
+    peer: SocketAddr,
     apply: impl FnOnce(&Arc<Collector>) -> Result<(), Refusal>,
 ) -> Response {
-    if !collector.config().can_edit() {
+    if !can_edit(peer) {
         return fail(StatusCode::FORBIDDEN, "edit_disabled");
     }
     match apply(collector) {
@@ -147,29 +179,52 @@ fn change(
 
 async fn add_connection(
     State(collector): State<Arc<Collector>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Json(input): Json<Input>,
 ) -> Response {
-    change(&collector, |collector| collector.add(input))
+    change(&collector, peer, |collector| collector.add(input))
 }
 
 async fn add_connections(
     State(collector): State<Arc<Collector>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Json(inputs): Json<Vec<Input>>,
 ) -> Response {
-    change(&collector, |collector| collector.add_all(inputs))
+    change(&collector, peer, |collector| collector.add_all(inputs))
 }
 
 async fn update_connection(
     State(collector): State<Arc<Collector>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(id): Path<u64>,
     Json(input): Json<Input>,
 ) -> Response {
-    change(&collector, |collector| collector.update(id, input))
+    change(&collector, peer, |collector| collector.update(id, input))
 }
 
 async fn remove_connection(
     State(collector): State<Arc<Collector>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(id): Path<u64>,
 ) -> Response {
-    change(&collector, |collector| collector.remove(id))
+    change(&collector, peer, |collector| collector.remove(id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lan_may_look_but_only_this_computer_may_edit() {
+        let peer = |ip: &str| SocketAddr::new(ip.parse().unwrap(), 50000);
+        for ip in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+            assert!(is_lan(peer(ip).ip()) && can_edit(peer(ip)), "{ip}");
+        }
+        for ip in ["192.168.0.20", "10.1.2.3", "::ffff:192.168.0.20", "fe80::1"] {
+            assert!(is_lan(peer(ip).ip()) && !can_edit(peer(ip)), "{ip}");
+        }
+        for ip in ["8.8.8.8", "172.32.0.1", "::ffff:8.8.8.8", "2001:4860::1"] {
+            assert!(!is_lan(peer(ip).ip()) && !can_edit(peer(ip)), "{ip}");
+        }
+    }
 }

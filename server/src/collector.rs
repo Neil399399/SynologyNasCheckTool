@@ -98,6 +98,7 @@ impl<T> Package<T> {
 pub struct Overview {
     pub generated_at: i64,
     pub interval_minutes: u32,
+    /// Whether the person asking may change connections.
     pub can_edit: bool,
     pub nas: Vec<NasView>,
     pub tasks: Vec<Task>,
@@ -286,7 +287,7 @@ impl Collector {
         entry
     }
 
-    pub fn overview(&self, now: i64) -> Overview {
+    pub fn overview(&self, now: i64, can_edit: bool) -> Overview {
         // Two missed reads mean the data is old, whatever the reason.
         let max_age =
             i64::from(self.config.interval_minutes) * 60 * 2 + READ_TIMEOUT.as_secs() as i64;
@@ -304,7 +305,7 @@ impl Collector {
         Overview {
             generated_at: now,
             interval_minutes: self.config.interval_minutes,
-            can_edit: self.config.can_edit(),
+            can_edit,
             nas: views,
             tasks,
         }
@@ -590,13 +591,13 @@ mod tests {
                 row(3, "address_used")
             ]))
         );
-        assert_eq!(start().overview(NOW).nas.len(), 1);
+        assert_eq!(start().overview(NOW, true).nas.len(), 1);
         collector.add_all(batch(&[3, 4])).unwrap();
-        assert_eq!(start().overview(NOW).nas.len(), 3);
+        assert_eq!(start().overview(NOW, true).nas.len(), 3);
         collector.remove(2).unwrap();
         collector.remove(3).unwrap();
 
-        let view = start().overview(NOW);
+        let view = start().overview(NOW, true);
         assert_eq!(view.nas.len(), 1);
         assert_eq!(view.nas[0].company, "New name");
         assert!(!serde_json::to_string(&view).unwrap().contains("p&ss"));

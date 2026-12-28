@@ -111,11 +111,6 @@ impl Config {
             .copied()
             .unwrap_or(default)
     }
-
-    /// Without a login, only people at this computer may see or change connections.
-    pub fn can_edit(&self) -> bool {
-        self.listen.ip().is_loopback()
-    }
 }
 
 #[cfg(test)]
@@ -125,7 +120,7 @@ mod tests {
     #[test]
     fn example_file_is_valid() {
         let config = Config::parse(include_str!("../config.example.toml")).unwrap();
-        assert!(config.can_edit());
+        assert!(config.listen.ip().is_loopback());
         assert_eq!(config.overdue_limit("Monthly archive", true), 840);
         assert_eq!(config.overdue_limit("Other", true), 72);
         assert_eq!(config.overdue_limit("Other", false), 168);
