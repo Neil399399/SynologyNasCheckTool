@@ -1,14 +1,18 @@
-//! The list of NAS connections and the encrypted file they are stored in.
+//! The list of NAS connections and where they are stored, with encrypted passwords:
+//! in PostgreSQL if `DATABASE_URL` is set, otherwise in a file.
 
 use std::fmt;
 use std::io::Write;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
+use sqlx::postgres::{PgPool, PgPoolOptions};
+use sqlx::types::Json;
 
 use crate::config::LegacyNas;
 use crate::dsm::{DsmClient, Error, Result, Tls};
@@ -16,6 +20,7 @@ use crate::quickconnect;
 
 const NONCE_LEN: usize = 24;
 const MAX_LEN: usize = 200;
+const DATABASE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
 pub struct Connection {
@@ -245,29 +250,52 @@ fn parse_lan(text: &str, port: Option<u16>, insecure: bool) -> Option<Address> {
     })
 }
 
-/// `connections.json` with encrypted passwords, and `secret.key` to decrypt them.
+/// The stored connections. Their passwords are encrypted with `secret.key`, which
+/// always stays a file, so the database alone does not reveal them.
 pub struct Store {
-    path: PathBuf,
+    place: Place,
     cipher: XChaCha20Poly1305,
 }
 
-#[derive(Serialize, Deserialize)]
+enum Place {
+    File(PathBuf),
+    Database(PgPool),
+}
+
+#[derive(Serialize, Deserialize, sqlx::FromRow)]
 struct Stored {
+    #[sqlx(try_from = "i64")]
     id: u64,
     company: String,
     location: String,
+    #[sqlx(json)]
     address: Address,
+    #[sqlx(rename = "account")]
     user: String,
     password: String,
 }
 
 impl Store {
     /// Returns the store and its connections, or `None` for them if nothing was saved yet.
-    pub fn open(dir: &Path) -> Result<(Self, Option<Vec<Connection>>)> {
+    /// A list still in the file moves to the database when that is used the first time.
+    pub async fn open(
+        dir: &Path,
+        database_url: Option<&str>,
+    ) -> Result<(Self, Option<Vec<Connection>>)> {
         let fail = |path: &Path, e: String| Error::Other(format!("{}: {e}", path.display()));
         std::fs::create_dir_all(dir).map_err(|e| fail(dir, e.to_string()))?;
         let (path, key_path) = (dir.join("connections.json"), dir.join("secret.key"));
+        let place = match database_url {
+            Some(url) => Place::Database(connect(url).await.map_err(database_error)?),
+            None => Place::File(path.clone()),
+        };
+        let in_database = match &place {
+            Place::Database(pool) => load(pool).await.map_err(database_error)?,
+            Place::File(_) => Vec::new(),
+        };
+        let from_file = in_database.is_empty();
         let stored = match std::fs::read_to_string(&path) {
+            _ if !from_file => Some(in_database),
             Ok(text) => Some(
                 serde_json::from_str::<Vec<Stored>>(&text)
                     .map_err(|e| fail(&path, e.to_string()))?,
@@ -292,26 +320,37 @@ impl Store {
         };
         let store = Self {
             cipher: XChaCha20Poly1305::new(Key::from_slice(&key)),
-            path,
+            place,
         };
-        let connections = stored
+        let connections: Option<Vec<Connection>> = stored
             .map(|list| list.into_iter().map(|item| store.decrypt(item)).collect())
             .transpose()?;
+        if let (Place::Database(_), true, Some(list)) = (&store.place, from_file, &connections) {
+            store.save(list).await?;
+            // Renamed, so a list emptied later on is not filled again from here.
+            let old = path.with_extension("moved.json");
+            std::fs::rename(&path, &old).map_err(|e| fail(&path, e.to_string()))?;
+            tracing::info!("moved {} connections to the database", list.len());
+        }
         Ok((store, connections))
     }
 
-    pub fn save(&self, connections: &[Connection]) -> Result<()> {
+    pub async fn save(&self, connections: &[Connection]) -> Result<()> {
         let stored = connections
             .iter()
             .map(|connection| self.encrypt(connection))
             .collect::<Result<Vec<_>>>()?;
+        let path = match &self.place {
+            Place::Database(pool) => return replace(pool, &stored).await.map_err(database_error),
+            Place::File(path) => path,
+        };
         let text =
             serde_json::to_string_pretty(&stored).map_err(|e| Error::Other(e.to_string()))?;
         // Replaced in one step, so a crash cannot leave half a file.
-        let temporary = self.path.with_extension("tmp");
+        let temporary = path.with_extension("tmp");
         write_private(&temporary, text.as_bytes())
-            .and_then(|()| std::fs::rename(&temporary, &self.path))
-            .map_err(|e| Error::Other(format!("cannot save {}: {e}", self.path.display())))
+            .and_then(|()| std::fs::rename(&temporary, path))
+            .map_err(|e| Error::Other(format!("cannot save {}: {e}", path.display())))
     }
 
     fn encrypt(&self, connection: &Connection) -> Result<Stored> {
@@ -342,7 +381,7 @@ impl Store {
         };
         let password = open().ok_or_else(|| {
             Error::Other(format!(
-                "cannot decrypt the password of \"{}\"; secret.key does not match connections.json",
+                "cannot decrypt the password of \"{}\"; secret.key does not match the stored connections",
                 item.company
             ))
         })?;
@@ -355,6 +394,51 @@ impl Store {
             password: Secret(password),
         })
     }
+}
+
+async fn connect(url: &str) -> sqlx::Result<PgPool> {
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(DATABASE_TIMEOUT)
+        .connect(url)
+        .await?;
+    sqlx::migrate!().run(&pool).await?;
+    Ok(pool)
+}
+
+async fn load(pool: &PgPool) -> sqlx::Result<Vec<Stored>> {
+    sqlx::query_as(
+        "SELECT id, company, location, address, account, password FROM nas_connections ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// All or nothing, like replacing the file.
+async fn replace(pool: &PgPool, stored: &[Stored]) -> sqlx::Result<()> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query("DELETE FROM nas_connections")
+        .execute(&mut *transaction)
+        .await?;
+    for item in stored {
+        sqlx::query(
+            "INSERT INTO nas_connections (id, company, location, address, account, password)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(item.id as i64)
+        .bind(&item.company)
+        .bind(&item.location)
+        .bind(Json(&item.address))
+        .bind(&item.user)
+        .bind(&item.password)
+        .execute(&mut *transaction)
+        .await?;
+    }
+    transaction.commit().await
+}
+
+fn database_error(error: sqlx::Error) -> Error {
+    Error::Other(format!("database: {error}"))
 }
 
 fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -489,19 +573,56 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn passwords_are_encrypted_on_disk() {
+    #[tokio::test]
+    async fn passwords_are_encrypted_on_disk() {
         let dir = temp_dir("store");
-        let (store, saved) = Store::open(&dir).unwrap();
+        let (store, saved) = Store::open(&dir, None).await.unwrap();
         assert!(saved.is_none());
-        store.save(&[connection()]).unwrap();
+        store.save(&[connection()]).await.unwrap();
         let text = std::fs::read_to_string(dir.join("connections.json")).unwrap();
         assert!(text.contains("ACME") && !text.contains("p&ss"), "{text}");
-        let saved = Store::open(&dir).unwrap().1.unwrap();
+        let saved = Store::open(&dir, None).await.unwrap().1.unwrap();
         assert_eq!(saved[0].password.0, "p&ss");
         // A lost key must be reported, not replaced.
         std::fs::remove_file(dir.join("secret.key")).unwrap();
-        assert!(Store::open(&dir).is_err());
+        assert!(Store::open(&dir, None).await.is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Needs an empty database: `TEST_DATABASE_URL=... cargo test -- --ignored`
+    #[tokio::test]
+    #[ignore = "needs TEST_DATABASE_URL"]
+    async fn the_file_moves_to_the_database() {
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let dir = temp_dir("database");
+        let open = || Store::open(&dir, Some(&url));
+        let (file, _) = Store::open(&dir, None).await.unwrap();
+        file.save(&[connection()]).await.unwrap();
+
+        let (store, moved) = open().await.unwrap();
+        assert_eq!(moved.unwrap()[0].password.0, "p&ss");
+        assert!(!dir.join("connections.json").exists());
+        let Place::Database(pool) = &store.place else {
+            panic!("not in the database")
+        };
+        let rows = load(pool).await.unwrap();
+        assert!(rows.len() == 1 && !rows[0].password.contains("p&ss"));
+
+        let quickconnect = input(json!({"type": "quickconnect", "address": "acme"}));
+        let second = Connection::from_input(quickconnect, 7, None).unwrap();
+        store.save(&[connection(), second.clone()]).await.unwrap();
+        let saved = open().await.unwrap().1.unwrap();
+        assert_eq!(saved.len(), 2);
+        assert!(saved[1].id == 7 && saved[1].address == second.address);
+
+        // A failed save keeps the old rows.
+        assert!(store.save(&[second.clone(), second]).await.is_err());
+        assert_eq!(load(pool).await.unwrap().len(), 2);
+        // A lost key must be reported, not replaced.
+        std::fs::remove_file(dir.join("secret.key")).unwrap();
+        assert!(open().await.is_err());
+        store.save(&[]).await.unwrap();
+        assert!(open().await.unwrap().1.is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

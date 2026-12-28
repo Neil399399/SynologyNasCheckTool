@@ -23,6 +23,8 @@ pub struct Collector {
     config: Config,
     store: Store,
     entries: Mutex<BTreeMap<u64, Arc<Entry>>>,
+    /// Held while a change is checked and saved, so changes cannot overwrite each other.
+    changes: tokio::sync::Mutex<()>,
 }
 
 /// One connection and what was last read through it. A changed connection gets a
@@ -142,14 +144,14 @@ pub struct PackageView {
 
 impl Collector {
     /// Loads the saved connections and starts reading them.
-    pub fn start(config: Config) -> Result<Arc<Self>> {
-        let (store, saved) = Store::open(&config.data_dir)?;
+    pub async fn start(config: Config, database_url: Option<&str>) -> Result<Arc<Self>> {
+        let (store, saved) = Store::open(&config.data_dir, database_url).await?;
         let connections = match saved {
             Some(connections) => connections,
             None => {
                 let imported = connections::import(&config.nas);
                 if !imported.is_empty() {
-                    store.save(&imported)?;
+                    store.save(&imported).await?;
                     tracing::info!("imported {} NAS from config.toml", imported.len());
                 }
                 imported
@@ -164,6 +166,7 @@ impl Collector {
             config,
             store,
             entries: Mutex::default(),
+            changes: tokio::sync::Mutex::default(),
         });
         for connection in connections {
             let entry = collector.watch(connection);
@@ -184,24 +187,26 @@ impl Collector {
         }
     }
 
-    pub fn add(self: &Arc<Self>, input: Input) -> std::result::Result<(), Refusal> {
-        self.add_all(vec![input]).map_err(|refusal| match refusal {
-            Refusal::Rows(rows) if rows.len() == 1 => Refusal::Invalid(rows[0].error),
-            other => other,
-        })
+    pub async fn add(self: &Arc<Self>, input: Input) -> std::result::Result<(), Refusal> {
+        self.add_all(vec![input])
+            .await
+            .map_err(|refusal| match refusal {
+                Refusal::Rows(rows) if rows.len() == 1 => Refusal::Invalid(rows[0].error),
+                other => other,
+            })
     }
 
     /// Adds all of them or, if any is refused, none.
-    pub fn add_all(self: &Arc<Self>, inputs: Vec<Input>) -> std::result::Result<(), Refusal> {
-        let mut entries = self.lock();
-        let first_id = entries.keys().last().map_or(1, |id| id + 1);
+    pub async fn add_all(self: &Arc<Self>, inputs: Vec<Input>) -> std::result::Result<(), Refusal> {
+        let _changing = self.changes.lock().await;
+        let current = self.connections();
+        let first_id = current.last().map_or(1, |c| c.id + 1);
         let mut added: Vec<Connection> = Vec::new();
         let mut errors = Vec::new();
         for (row, input) in inputs.into_iter().enumerate() {
             let error = match Connection::from_input(input, first_id + row as u64, None) {
                 Ok(connection) => {
-                    let others = entries.values().map(|entry| &entry.connection);
-                    if !is_used(&connection, others.chain(&added)) {
+                    if !is_used(&connection, current.iter().chain(&added)) {
                         added.push(connection);
                         continue;
                     }
@@ -215,29 +220,35 @@ impl Collector {
         if !errors.is_empty() {
             return Err(Refusal::Rows(errors));
         }
-        self.put(&mut entries, added)
+        self.put(current, added).await
     }
 
-    pub fn update(self: &Arc<Self>, id: u64, input: Input) -> std::result::Result<(), Refusal> {
-        let mut entries = self.lock();
-        let old = &entries.get(&id).ok_or(Refusal::NotFound)?.connection;
-        let connection = Connection::from_input(input, id, Some(old))?;
-        let others = entries.values().map(|entry| &entry.connection);
-        if is_used(&connection, others) {
+    pub async fn update(
+        self: &Arc<Self>,
+        id: u64,
+        input: Input,
+    ) -> std::result::Result<(), Refusal> {
+        let _changing = self.changes.lock().await;
+        let current = self.connections();
+        let old = current.iter().find(|c| c.id == id);
+        let connection = Connection::from_input(input, id, Some(old.ok_or(Refusal::NotFound)?))?;
+        if is_used(&connection, current.iter()) {
             return Err(Refusal::Invalid("address_used"));
         }
-        self.put(&mut entries, vec![connection])
+        self.put(current, vec![connection]).await
     }
 
-    pub fn remove(&self, id: u64) -> std::result::Result<(), Refusal> {
-        let mut entries = self.lock();
-        if !entries.contains_key(&id) {
+    pub async fn remove(&self, id: u64) -> std::result::Result<(), Refusal> {
+        let _changing = self.changes.lock().await;
+        let mut rest = self.connections();
+        let count = rest.len();
+        rest.retain(|c| c.id != id);
+        if rest.len() == count {
             return Err(Refusal::NotFound);
         }
-        let rest = entries.values().map(|entry| &entry.connection);
-        let rest: Vec<_> = rest.filter(|c| c.id != id).cloned().collect();
-        self.save(&rest)?;
-        if let Some(entry) = entries.remove(&id) {
+        self.save(&rest).await?;
+        let removed = self.lock().remove(&id);
+        if let Some(entry) = removed {
             entry.stop();
         }
         Ok(())
@@ -245,16 +256,16 @@ impl Collector {
 
     /// Adds or replaces connections. Saves first: a change that cannot be stored is
     /// not applied either.
-    fn put(
+    async fn put(
         self: &Arc<Self>,
-        entries: &mut BTreeMap<u64, Arc<Entry>>,
+        current: Vec<Connection>,
         changed: Vec<Connection>,
     ) -> std::result::Result<(), Refusal> {
-        let current = entries.values().map(|entry| &entry.connection);
-        let mut all: BTreeMap<u64, &Connection> = current.map(|c| (c.id, c)).collect();
-        all.extend(changed.iter().map(|c| (c.id, c)));
-        let all: Vec<_> = all.into_values().cloned().collect();
-        self.save(&all)?;
+        let mut all: BTreeMap<u64, Connection> = current.into_iter().map(|c| (c.id, c)).collect();
+        all.extend(changed.iter().map(|c| (c.id, c.clone())));
+        let all: Vec<_> = all.into_values().collect();
+        self.save(&all).await?;
+        let mut entries = self.lock();
         for connection in changed {
             let entry = self.watch(connection);
             if let Some(old) = entries.insert(entry.connection.id, entry) {
@@ -264,9 +275,10 @@ impl Collector {
         Ok(())
     }
 
-    fn save(&self, connections: &[Connection]) -> std::result::Result<(), Refusal> {
+    async fn save(&self, connections: &[Connection]) -> std::result::Result<(), Refusal> {
         self.store
             .save(connections)
+            .await
             .map_err(|e| Refusal::Storage(e.to_string()))
     }
 
@@ -309,6 +321,12 @@ impl Collector {
             nas: views,
             tasks,
         }
+    }
+
+    /// Sorted by id.
+    fn connections(&self) -> Vec<Connection> {
+        let entries = self.lock();
+        entries.values().map(|e| e.connection.clone()).collect()
     }
 
     fn lock(&self) -> MutexGuard<'_, BTreeMap<u64, Arc<Entry>>> {
@@ -551,12 +569,12 @@ mod tests {
     #[tokio::test]
     async fn connections_can_be_managed_and_survive_a_restart() {
         let dir = temp_dir("collector");
-        let start = || {
-            Collector::start(Config {
+        let start = async || {
+            let config = Config {
                 data_dir: dir.clone(),
                 ..Config::default()
-            })
-            .unwrap()
+            };
+            Collector::start(config, None).await.unwrap()
         };
         // Port 1 on this computer, so nothing answers.
         let nas = |changes: serde_json::Value| {
@@ -566,15 +584,15 @@ mod tests {
             }
             input(all)
         };
-        let collector = start();
-        collector.add(nas(json!({}))).unwrap();
-        let used = collector.add(nas(json!({"company": "Other"})));
+        let collector = start().await;
+        collector.add(nas(json!({}))).await.unwrap();
+        let used = collector.add(nas(json!({"company": "Other"}))).await;
         assert_eq!(used, Err(Refusal::Invalid("address_used")));
-        collector.add(nas(json!({"port": 2}))).unwrap();
+        collector.add(nas(json!({"port": 2}))).await.unwrap();
         let rename = json!({"company": "New name", "password": ""});
-        collector.update(1, nas(rename)).unwrap();
-        collector.remove(2).unwrap();
-        assert_eq!(collector.remove(2), Err(Refusal::NotFound));
+        collector.update(1, nas(rename)).await.unwrap();
+        collector.remove(2).await.unwrap();
+        assert_eq!(collector.remove(2).await, Err(Refusal::NotFound));
 
         // One bad row, or the same address twice, and nothing is added.
         let batch = |ports: &[u16]| {
@@ -585,19 +603,19 @@ mod tests {
         };
         let row = |row, error| RowError { row, error };
         assert_eq!(
-            collector.add_all(batch(&[3, 1, 4, 3])),
+            collector.add_all(batch(&[3, 1, 4, 3])).await,
             Err(Refusal::Rows(vec![
                 row(1, "address_used"),
                 row(3, "address_used")
             ]))
         );
-        assert_eq!(start().overview(NOW, true).nas.len(), 1);
-        collector.add_all(batch(&[3, 4])).unwrap();
-        assert_eq!(start().overview(NOW, true).nas.len(), 3);
-        collector.remove(2).unwrap();
-        collector.remove(3).unwrap();
+        assert_eq!(start().await.overview(NOW, true).nas.len(), 1);
+        collector.add_all(batch(&[3, 4])).await.unwrap();
+        assert_eq!(start().await.overview(NOW, true).nas.len(), 3);
+        collector.remove(2).await.unwrap();
+        collector.remove(3).await.unwrap();
 
-        let view = start().overview(NOW, true);
+        let view = start().await.overview(NOW, true);
         assert_eq!(view.nas.len(), 1);
         assert_eq!(view.nas[0].company, "New name");
         assert!(!serde_json::to_string(&view).unwrap().contains("p&ss"));

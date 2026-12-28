@@ -1,0 +1,2 @@
+# The server compares checksums of applied migrations, so their line endings must not change.
+server/migrations/*.sql text eol=lf

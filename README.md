@@ -44,7 +44,17 @@ To add many at once, use "Add several" and paste rows copied from a spreadsheet,
 
 ### Where connections are stored
 
-`server/data/connections.json` holds the connections with encrypted passwords, `server/data/secret.key` the key. Both are ignored by git. The encryption protects a leaked `connections.json`; anyone who can read the whole `data` folder can decrypt the passwords, so keep it private. Back up both files together, one is useless without the other.
+By default `server/data/connections.json` holds the connections with encrypted passwords, `server/data/secret.key` the key. Both are ignored by git. The encryption protects a leaked list; anyone who also has the key can decrypt the passwords, so keep the `data` folder private. Back up the list and the key together, one is useless without the other.
+
+To keep the connections in PostgreSQL instead, create an empty database and set its address in `server/.env`:
+
+```
+DATABASE_URL=postgres://nastool:PASSWORD@localhost:5432/nastool
+```
+
+The server creates its table at the start and moves an existing `connections.json` there. The key stays in `server/data/secret.key`. The connection to PostgreSQL is not encrypted, so use a database on the same computer.
+
+Backup results are not stored in either case.
 
 ### Other settings
 

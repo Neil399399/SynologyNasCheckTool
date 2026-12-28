@@ -23,7 +23,7 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    // Only the import of old [[nas]] entries still needs passwords from here.
+    // May set DATABASE_URL, and the passwords for the import of old [[nas]] entries.
     let dotenv = dotenvy::dotenv();
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
@@ -54,6 +54,9 @@ fn describe(error: &dotenvy::Error) -> String {
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::var_os("NAS_CONFIG").map_or("config.toml".into(), PathBuf::from);
     let config = Config::load(&path)?;
+    let database_url = std::env::var("DATABASE_URL")
+        .ok()
+        .filter(|url| !url.is_empty());
     let (listen, web_dir) = (config.listen, config.web_dir.clone());
     if !web_dir.join("index.html").is_file() {
         tracing::warn!(
@@ -75,7 +78,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             put(update_connection).delete(remove_connection),
         )
         .layer(middleware::from_fn(check_host))
-        .with_state(Collector::start(config)?);
+        .with_state(Collector::start(config, database_url.as_deref()).await?);
     let app = Router::new()
         .route("/healthz", get(async || Json(json!({"healthz": "ok"}))))
         .nest("/api/v1", api)
@@ -154,15 +157,12 @@ fn fail(status: StatusCode, key: &str) -> Response {
     (status, Json(body)).into_response()
 }
 
-fn change(
-    collector: &Arc<Collector>,
-    peer: SocketAddr,
-    apply: impl FnOnce(&Arc<Collector>) -> Result<(), Refusal>,
-) -> Response {
+/// The change only runs if it is awaited, so not for people who may not edit.
+async fn change(peer: SocketAddr, work: impl Future<Output = Result<(), Refusal>>) -> Response {
     if !can_edit(peer) {
         return fail(StatusCode::FORBIDDEN, "edit_disabled");
     }
-    match apply(collector) {
+    match work.await {
         Ok(()) => ok(Value::Null).into_response(),
         Err(Refusal::Invalid(key)) => fail(StatusCode::BAD_REQUEST, key),
         Err(Refusal::Rows(rows)) => {
@@ -182,7 +182,7 @@ async fn add_connection(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Json(input): Json<Input>,
 ) -> Response {
-    change(&collector, peer, |collector| collector.add(input))
+    change(peer, collector.add(input)).await
 }
 
 async fn add_connections(
@@ -190,7 +190,7 @@ async fn add_connections(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Json(inputs): Json<Vec<Input>>,
 ) -> Response {
-    change(&collector, peer, |collector| collector.add_all(inputs))
+    change(peer, collector.add_all(inputs)).await
 }
 
 async fn update_connection(
@@ -199,7 +199,7 @@ async fn update_connection(
     Path(id): Path<u64>,
     Json(input): Json<Input>,
 ) -> Response {
-    change(&collector, peer, |collector| collector.update(id, input))
+    change(peer, collector.update(id, input)).await
 }
 
 async fn remove_connection(
@@ -207,7 +207,7 @@ async fn remove_connection(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(id): Path<u64>,
 ) -> Response {
-    change(&collector, peer, |collector| collector.remove(id))
+    change(peer, collector.remove(id)).await
 }
 
 #[cfg(test)]
