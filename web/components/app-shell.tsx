@@ -13,12 +13,14 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode, type SVGProps } from "react";
 import { useTranslation } from "react-i18next";
 
+import { PasswordModal } from "./account-modals";
 import { LoginPage } from "./login-page";
 import { Notice } from "./notice";
 import { ThemeSwitch } from "./theme-switch";
 
 import { siteConfig } from "@/config/site";
 import { useLogout, useSession } from "@/lib/api";
+import { Account } from "@/types/session";
 
 const stroke = (props: SVGProps<SVGSVGElement>) => ({
   width: 18,
@@ -49,6 +51,12 @@ const NAV_ICONS: Record<string, ReactNode> = {
       <rect height="8" rx="2" width="20" x="2" y="3" />
       <rect height="8" rx="2" width="20" x="2" y="13" />
       <path d="M6 7h.01M6 17h.01" />
+    </svg>
+  ),
+  "/accounts": (
+    <svg {...stroke({})}>
+      <circle cx="9" cy="8" r="4" />
+      <path d="M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 15a7 7 0 0 1 4 6" />
     </svg>
   ),
 };
@@ -90,22 +98,34 @@ function LanguageMenu({ className }: { className?: string }) {
   );
 }
 
-function LogoutButton({ account }: { account: string }) {
+function AccountMenu({ account }: { account: Account }) {
   const { t } = useTranslation();
   const logout = useLogout();
+  const [changing, setChanging] = useState(false);
 
   return (
-    <button
-      className="flex max-w-48 items-center gap-1.5 rounded-lg border border-divider bg-default-100 px-3 py-1.5 text-[12.5px] font-medium text-default-600 hover:bg-default-200 disabled:opacity-60"
-      disabled={logout.isPending}
-      type="button"
-      onClick={() => logout.mutate()}
-    >
-      <span className="hidden truncate text-default-400 sm:inline">
-        {account}
-      </span>
-      <span className="shrink-0">{t("sign_out")}</span>
-    </button>
+    <>
+      <Dropdown placement="bottom-end">
+        <DropdownTrigger>
+          <button
+            className="flex max-w-40 items-center gap-1.5 rounded-lg border border-divider bg-default-100 px-3 py-1.5 text-[12.5px] font-medium text-default-600 hover:bg-default-200"
+            type="button"
+          >
+            <span className="truncate">{account.name}</span>
+          </button>
+        </DropdownTrigger>
+        <DropdownMenu
+          aria-label={t("account")}
+          onAction={(key) =>
+            key === "password" ? setChanging(true) : logout.mutate()
+          }
+        >
+          <DropdownItem key="password">{t("change_password")}</DropdownItem>
+          <DropdownItem key="logout">{t("sign_out")}</DropdownItem>
+        </DropdownMenu>
+      </Dropdown>
+      {changing && <PasswordModal onClose={() => setChanging(false)} />}
+    </>
   );
 }
 
@@ -146,12 +166,14 @@ function Shell({
   account,
   children,
 }: {
-  account?: string | null;
+  account?: Account | null;
   children: ReactNode;
 }) {
   const [navOpen, setNavOpen] = useState(false);
   const pathname = usePathname().replace(/(.)\/$/, "$1");
   const { t } = useTranslation();
+  const isAdmin = account?.role === "admin";
+  const nav = siteConfig.nav.filter((item) => isAdmin || !item.adminOnly);
   const active = siteConfig.nav.find((item) => item.href === pathname);
 
   // Close the mobile drawer whenever the route changes.
@@ -198,7 +220,7 @@ function Shell({
           <div className="px-2.5 pb-1.5 pt-4 text-[11px] font-semibold uppercase tracking-[0.12em] text-default-400">
             {t("monitoring")}
           </div>
-          {siteConfig.nav.map((item) => (
+          {nav.map((item) => (
             <NextLink
               key={item.href}
               aria-current={item === active ? "page" : undefined}
@@ -247,7 +269,7 @@ function Shell({
           <div className="flex-1" />
           <ThemeSwitch className="hidden sm:flex" />
           <LanguageMenu className="hidden sm:flex" />
-          {account && <LogoutButton account={account} />}
+          {account && <AccountMenu account={account} />}
         </header>
 
         <div className="flex-1 overflow-auto p-4 sm:p-6">{children}</div>

@@ -409,7 +409,9 @@ async fn connect(url: &str) -> sqlx::Result<PgPool> {
         .acquire_timeout(DATABASE_TIMEOUT)
         .connect(url)
         .await?;
-    sqlx::migrate!().run(&pool).await?;
+    // An older version must still start after a newer one was tried.
+    let mut migrations = sqlx::migrate!();
+    migrations.set_ignore_missing(true).run(&pool).await?;
     Ok(pool)
 }
 

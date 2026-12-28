@@ -60,9 +60,12 @@ Backup results are not stored in either case.
 
 ### Login
 
-With `DATABASE_URL` set, nothing can be viewed or changed without logging in. Open the dashboard through `localhost` on the computer that runs the server to create the first account; other computers cannot do that. There is one account for everyone.
+With `DATABASE_URL` set, nothing can be viewed or changed without logging in. Open the dashboard through `localhost` on the computer that runs the server to create the first account; other computers cannot do that. It is an admin.
 
-A login lasts 7 days. After 10 failed logins within 15 minutes, a computer has to wait. If the password is lost, run `DELETE FROM accounts` in the database and create the account again. NAS connections are kept.
+- **Admins** can also change NAS connections and add, change or remove accounts on the "Accounts" page.
+- **Maintainers** can view the status and NAS connections and start a check, but change nothing except their own password.
+
+A login lasts 7 days. After 10 failed logins within 15 minutes, a computer has to wait. If a password is lost, an admin can set a new one. If no admin can log in, run `DELETE FROM accounts` in the database and create the accounts again. NAS connections are kept.
 
 ### Other settings
 

@@ -2,11 +2,19 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import i18n from "@/app/i18n";
 import { ConnectionInput, Overview } from "@/types/backup";
-import { Credentials, Session } from "@/types/session";
+import {
+  Account,
+  AccountInput,
+  Credentials,
+  PasswordInput,
+  Session,
+} from "@/types/session";
 
 const OVERVIEW_KEY = ["overview"];
 
 export const SESSION_KEY = ["session"];
+
+const ACCOUNTS_KEY = ["accounts"];
 
 /** An answer of the server; `message` is a key under `errors` in the translations. */
 class ApiError extends Error {
@@ -49,8 +57,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body.data;
 }
 
-const post = (body: unknown): RequestInit => ({
-  method: "POST",
+const post = (body: unknown, method = "POST"): RequestInit => ({
+  method,
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
 });
@@ -85,7 +93,48 @@ export function useLogout() {
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: SESSION_KEY });
       client.removeQueries({ queryKey: OVERVIEW_KEY });
+      client.removeQueries({ queryKey: ACCOUNTS_KEY });
     },
+  });
+}
+
+export function useAccounts() {
+  return useQuery({
+    queryKey: ACCOUNTS_KEY,
+    queryFn: () => request<Account[]>("/api/v1/accounts"),
+  });
+}
+
+/** Changes of the own account also change the session. */
+function useAccountChange<T>(mutationFn: (value: T) => Promise<null>) {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationFn,
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ACCOUNTS_KEY }),
+        client.invalidateQueries({ queryKey: SESSION_KEY }),
+      ]),
+  });
+}
+
+export const useSaveAccount = () =>
+  useAccountChange(({ id, input }: { id?: number; input: AccountInput }) =>
+    id === undefined
+      ? request<null>("/api/v1/accounts", post(input))
+      : request<null>(`/api/v1/accounts/${id}`, post(input, "PUT")),
+  );
+
+export const useDeleteAccount = () =>
+  useAccountChange((id: number) =>
+    request<null>(`/api/v1/accounts/${id}`, { method: "DELETE" }),
+  );
+
+export function useChangePassword() {
+  return useMutation({
+    mutationFn: (input: PasswordInput) =>
+      request<null>("/api/v1/password", post(input, "PUT")),
   });
 }
 

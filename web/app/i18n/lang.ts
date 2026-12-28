@@ -154,7 +154,7 @@ const en = {
   sign_out: "Log out",
   setup_title: "Create the first account",
   setup_body:
-    "Everyone will have to log in with this account to use the dashboard.",
+    "Nobody can use the dashboard without logging in from then on. This account is an admin and can add others.",
   setup_submit: "Create and log in",
   setup_elsewhere: "No account yet",
   setup_elsewhere_body:
@@ -162,7 +162,30 @@ const en = {
   password_rule: "At least 8 characters",
   password_repeat: "Repeat the password",
   password_differs: "The passwords are not the same.",
+  accounts: "Accounts",
+  add_account: "Add account",
+  edit_account: "Edit account",
+  delete_account: "Delete account?",
+  delete_account_body:
+    "This person is logged out at once and can no longer log in.",
+  own_account: "(you)",
+  permission: "Permission",
+  change_password: "Change password",
+  current_password: "Current password",
+  new_password: "New password",
+  account_password_keep:
+    "Leave empty to keep the current one. A new one logs this person out everywhere.",
+  role: { admin: "Admin", maintainer: "Maintainer" },
+  role_body: {
+    admin: "Can also change NAS connections and accounts.",
+    maintainer: "Can view everything except accounts, and start a check.",
+  },
   errors: {
+    admin_only: "Only an admin can change this.",
+    name_used: "This account name is already used.",
+    last_admin: "At least one admin is needed.",
+    account_gone: "This account no longer exists. Reload the page.",
+    current_password_wrong: "The current password is wrong.",
     login_failed: "Wrong account or password.",
     login_required: "Log in again.",
     too_many_attempts: "Too many failed logins. Try again in 15 minutes.",
@@ -386,7 +409,8 @@ const zh: typeof en = {
   sign_in: "登入",
   sign_out: "登出",
   setup_title: "建立第一個帳號",
-  setup_body: "之後所有人都要用這個帳號登入，才能使用儀表板。",
+  setup_body:
+    "之後要登入才能使用儀表板。這個帳號是管理員，可以再新增其他人的帳號。",
   setup_submit: "建立並登入",
   setup_elsewhere: "還沒有帳號",
   setup_elsewhere_body:
@@ -394,7 +418,30 @@ const zh: typeof en = {
   password_rule: "至少 8 個字元",
   password_repeat: "再輸入一次密碼",
   password_differs: "兩次輸入的密碼不同。",
+  accounts: "帳號管理",
+  add_account: "新增帳號",
+  edit_account: "編輯帳號",
+  delete_account: "要刪除這個帳號嗎？",
+  delete_account_body: "這個人會立刻被登出，之後也無法再登入。",
+  own_account: "（你）",
+  permission: "權限",
+  change_password: "修改密碼",
+  current_password: "目前的密碼",
+  new_password: "新密碼",
+  account_password_keep:
+    "留空表示不變更。設定新密碼後，這個人在所有電腦上都會被登出。",
+  role: { admin: "管理員", maintainer: "維護人員" },
+  role_body: {
+    admin: "除了查看，還可以修改 NAS 連線和管理帳號。",
+    maintainer:
+      "可以查看帳號以外的所有內容，也可以按「立即檢查」，但不能修改。",
+  },
   errors: {
+    admin_only: "只有管理員可以修改。",
+    name_used: "這個帳號名稱已經有人使用。",
+    last_admin: "至少要有一位管理員。",
+    account_gone: "這個帳號已不存在，請重新整理頁面。",
+    current_password_wrong: "目前的密碼不正確。",
     login_failed: "帳號或密碼錯誤。",
     login_required: "請重新登入。",
     too_many_attempts: "登入失敗太多次，請 15 分鐘後再試。",

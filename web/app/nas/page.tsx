@@ -27,6 +27,7 @@ import {
   rowActionDangerClass,
 } from "@/components/tableStyles";
 import { TimeCell } from "@/components/time-cell";
+import { useSession } from "@/lib/api";
 import { nasProblems, NAS_TONE } from "@/lib/health";
 import { NasStatus, Overview, PackageStatus } from "@/types/backup";
 
@@ -200,6 +201,7 @@ function Cell({
 
 function Connections({ data }: { data: Overview }) {
   const { t, i18n } = useTranslation();
+  const { data: session } = useSession();
   const [search, setSearch] = React.useState("");
   const [dialog, setDialog] = React.useState<Dialog | null>(null);
   const close = () => setDialog(null);
@@ -219,7 +221,12 @@ function Connections({ data }: { data: Overview }) {
   return (
     <>
       {!data.can_edit && (
-        <Notice title={t("errors.edit_disabled")} tone="amber" />
+        <Notice
+          title={t(
+            session?.login ? "errors.admin_only" : "errors.edit_disabled",
+          )}
+          tone="amber"
+        />
       )}
       <div className="flex flex-wrap items-center gap-2.5">
         <Input
