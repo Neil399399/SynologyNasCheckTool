@@ -74,8 +74,8 @@ function Packages({ nas }: { nas: NasStatus }) {
     <div className="flex flex-col gap-1.5">
       {(["hyper_backup", "active_backup"] as const).map((key) => (
         <div key={key} className="flex items-center gap-2">
-          <span className="w-[86px] shrink-0 text-[12.5px] text-default-600">
-            {t(`${key}_short`)}
+          <span className="w-[96px] shrink-0 text-[12.5px] leading-tight text-default-600">
+            {t(key)}
           </span>
           <StatusBadge
             label={t(`package_state.${nas[key].state}`)}

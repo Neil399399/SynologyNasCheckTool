@@ -32,8 +32,8 @@ const FILTERS = {
   all: () => true,
   abnormal: (task: BackupTask) => isAbnormal(task.health),
   attention: (task: BackupTask) => needsAttention(task.health),
-  hyper_backup_short: (task: BackupTask) => task.source === "hyper_backup",
-  active_backup_short: (task: BackupTask) => task.source === "active_backup",
+  hyper_backup: (task: BackupTask) => task.source === "hyper_backup",
+  active_backup: (task: BackupTask) => task.source === "active_backup",
 };
 
 type Filter = keyof typeof FILTERS;
@@ -127,8 +127,8 @@ function renderCell(
     case "type":
       return (
         <div>
-          <div className="whitespace-nowrap text-[13px] text-default-600">
-            {t(`${task.source}_short`)}
+          <div className="min-w-[96px] text-[13px] text-default-600">
+            {t(task.source)}
           </div>
           {task.kind && (
             <div className="text-[11.5px] text-default-500">
@@ -183,7 +183,7 @@ function TaskCard({
             {task.name}
           </div>
           <div className="text-[12px] text-default-500">
-            {siteLabel(task)} · {t(`${task.source}_short`)}
+            {siteLabel(task)} · {t(task.source)}
           </div>
         </div>
         <HealthBadges task={task} />
