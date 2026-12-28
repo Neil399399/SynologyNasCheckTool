@@ -1,7 +1,7 @@
 //! DSM Web API client. Only calls on the read-only list can be sent.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use reqwest::{Certificate, Client, redirect};
@@ -91,19 +91,13 @@ pub struct DsmClient {
 }
 
 impl DsmClient {
-    /// Prepares an HTTPS client. Refuses hosts that resolve to a public address.
+    /// Prepares an HTTPS client for a NAS that is reached directly.
     pub async fn connect(host: &str, port: u16, tls: Tls) -> Result<Self> {
         let host = host.trim_start_matches('[').trim_end_matches(']');
         let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
             .await
             .map_err(|e| Error::Other(format!("cannot resolve host {host}: {e}")))?
             .collect();
-        if let Some(public) = addresses.iter().find(|a| !is_private(a.ip())) {
-            return Err(Error::Other(format!(
-                "{host} resolves to public address {}; stopped. Use a LAN or VPN address",
-                public.ip()
-            )));
-        }
         let mut builder = Client::builder().resolve_to_addrs(host, &addresses);
         builder = match tls {
             Tls::System => builder,
@@ -318,65 +312,16 @@ pub(crate) fn chain(error: &dyn std::error::Error) -> String {
     }
     if text.to_lowercase().contains("certificate") {
         text.push_str(
-            ". If certificate verification failed, accept the untrusted certificate (probe: --insecure or --ca-file), but only on a trusted LAN",
+            ". If certificate verification failed, use a host name the certificate is valid for, or accept the untrusted certificate (probe: --insecure or --ca-file)",
         );
     }
     text
-}
-
-/// Private, loopback and link-local ranges, plus 100.64.0.0/10 used by VPNs such as Tailscale.
-fn is_private(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
-            v4.is_private()
-                || v4.is_loopback()
-                || v4.is_link_local()
-                || (a == 100 && b & 0xc0 == 64)
-        }
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => is_private(IpAddr::V4(v4)),
-            None => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
-        },
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn only_private_addresses() {
-        for ip in [
-            "192.168.1.2",
-            "10.0.0.1",
-            "172.16.0.1",
-            "127.0.0.1",
-            "100.100.1.1",
-            "fd00::1",
-        ] {
-            assert!(is_private(ip.parse().unwrap()), "{ip}");
-        }
-        for ip in [
-            "8.8.8.8",
-            "100.128.0.1",
-            "172.32.0.1",
-            "2001:4860:4860::8888",
-            "::ffff:8.8.8.8",
-        ] {
-            assert!(!is_private(ip.parse().unwrap()), "{ip}");
-        }
-    }
-
-    #[tokio::test]
-    async fn refuses_public_host() {
-        let error = DsmClient::connect("8.8.8.8", 5001, Tls::System)
-            .await
-            .err()
-            .unwrap();
-        assert!(error.to_string().contains("public address"));
-    }
 
     #[tokio::test]
     async fn write_calls_are_blocked_before_sending() {

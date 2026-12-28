@@ -18,7 +18,7 @@ use synology_nas_check::redact::redact;
 /// Read-only probe of NAS backup status. The password comes from NAS_PASSWORD or a prompt.
 #[derive(Parser)]
 struct Args {
-    /// LAN address of the NAS
+    /// IP address or host name of the NAS
     #[arg(long, env = "NAS_HOST", required_unless_present = "quickconnect")]
     host: Option<String>,
     /// QuickConnect ID or link, used instead of --host. Traffic passes through Synology's servers
@@ -42,7 +42,7 @@ struct Args {
     /// PEM file of a self-signed certificate or private CA
     #[arg(long, value_name = "FILE", conflicts_with = "insecure")]
     ca_file: Option<PathBuf>,
-    /// Skip certificate verification; only for a trusted LAN
+    /// Skip certificate verification; over the internet, someone in between could read the password
     #[arg(long)]
     insecure: bool,
 }

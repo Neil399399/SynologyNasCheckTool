@@ -108,15 +108,16 @@ const en = {
   port: "HTTPS port",
   quickconnect_id: "QuickConnect link or ID",
   connect_through: "Connect through",
-  address_type: { quickconnect: "QuickConnect", lan: "LAN / VPN" },
+  address_type: { quickconnect: "QuickConnect", lan: "IP address" },
   quickconnect_hint:
     "No VPN needed. Traffic is decrypted on Synology's servers, so they can see it, including the password.",
-  lan_hint: "This computer must be able to reach it.",
+  lan_hint:
+    "In the LAN, through a VPN or a fixed public IP. The dashboard server must be able to reach it.",
   port_hint: "The DSM HTTPS port, 5001 by default.",
   port_invalid: "Enter a number from 1 to 65535.",
   skip_certificate: "Accept an untrusted certificate",
   skip_certificate_hint:
-    "Needed for a self-signed certificate. Only use it on a network you trust.",
+    "Usually needed when connecting by IP. Over the internet, someone in between could then read the password; a host name with a valid certificate is safer.",
   user_hint: "Must be a DSM administrator without 2-step verification.",
   password_keep:
     "Leave empty to keep the current one. Required after changing the address or account.",
@@ -132,7 +133,8 @@ const en = {
     "One NAS per row. You can also copy rows from Excel and paste them into the first cell, with the columns in this order.",
   batch_address_hint:
     "Address: a QuickConnect link or ID, or an IP with port such as 192.168.1.10:5001. Without a port, 5001 is used.",
-  batch_certificate: "Accept untrusted certificates for all LAN / VPN rows",
+  batch_certificate:
+    "Accept untrusted certificates for all rows with an IP or host name",
   batch_failed:
     "Nothing was added yet. Correct the marked rows and save again.",
   add_row: "Add row",
@@ -340,18 +342,20 @@ const zh: typeof en = {
   address: "連線位址",
   user: "帳號",
   password: "密碼",
-  host: "IP 或主機名稱",
+  host: "IP 或網址",
   port: "HTTPS 埠",
   quickconnect_id: "QuickConnect 連結或 ID",
   connect_through: "連線方式",
-  address_type: { quickconnect: "QuickConnect", lan: "內網／VPN" },
+  address_type: { quickconnect: "QuickConnect", lan: "IP 連線" },
   quickconnect_hint:
     "不需要 VPN。流量會在 Synology 的伺服器解密，所以對方看得到內容，包含密碼。",
-  lan_hint: "這台電腦必須連得到。",
+  lan_hint:
+    "內網、VPN 或固定的公網 IP 都可以，但執行 server 的電腦必須連得到。",
   port_hint: "DSM 的 HTTPS 埠，預設 5001。",
   port_invalid: "請輸入 1 到 65535 的數字。",
   skip_certificate: "接受不受信任的憑證",
-  skip_certificate_hint: "NAS 使用自簽憑證時需要。只在信任的網路使用。",
+  skip_certificate_hint:
+    "用 IP 連線時通常需要。經過公網時，密碼可能被中間的人攔截；改用有有效憑證的網址（例如 Synology DDNS）比較安全。",
   user_hint: "需要 DSM 管理員帳號，且不能開兩步驟驗證。",
   password_keep: "留空表示不變更。改了位址或帳號時必須重新輸入。",
   show: "顯示",
@@ -366,7 +370,7 @@ const zh: typeof en = {
     "每列一台 NAS。也可以從 Excel 複製多列，貼到第一格，欄位順序要和下表相同。",
   batch_address_hint:
     "連線位址可填 QuickConnect 連結或 ID，或 IP 加埠，例如 192.168.1.10:5001。沒填埠就用 5001。",
-  batch_certificate: "內網／VPN 的 NAS 都接受不受信任的憑證",
+  batch_certificate: "用 IP 或網址連線的 NAS 都接受不受信任的憑證",
   batch_failed: "還沒有新增任何一台。請修正標示的列，再儲存一次。",
   add_row: "新增一列",
   remove_row: "移除第 {{row}} 列",
@@ -389,7 +393,8 @@ const zh: typeof en = {
   setup_body: "之後所有人都要用這個帳號登入，才能使用儀表板。",
   setup_submit: "建立並登入",
   setup_elsewhere: "還沒有帳號",
-  setup_elsewhere_body: "請在執行 server 的電腦上，用 localhost 開啟儀表板來建立。",
+  setup_elsewhere_body:
+    "請在執行 server 的電腦上，用 localhost 開啟儀表板來建立。",
   password_rule: "至少 8 個字元",
   password_repeat: "再輸入一次密碼",
   password_differs: "兩次輸入的密碼不同。",

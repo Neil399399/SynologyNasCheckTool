@@ -41,8 +41,8 @@ Open "NAS connections" and add each NAS with its company, location, address, acc
 To add many at once, use "Add several" and paste rows copied from a spreadsheet, with the columns company, location, address, account and password. If a row is refused, none are added until it is corrected.
 
 - **Account**: the Hyper Backup API only answers members of the administrators group. Use a dedicated account that is denied access to all shared folders. Accounts with 2-step verification do not work, because nobody is there to type the code.
-- **QuickConnect**: for a NAS you cannot reach over the LAN or a VPN. Synology's portal decrypts HTTPS before forwarding it, so its servers can see the traffic, including the password.
-- **LAN / VPN**: needs the DSM HTTPS port (default 5001).
+- **QuickConnect**: for a NAS you cannot reach directly. Synology's portal decrypts HTTPS before forwarding it, so its servers can see the traffic, including the password.
+- **IP address**: for a NAS you can reach directly, in the LAN, through a VPN or at a fixed public IP. Needs the DSM HTTPS port (default 5001). Over the internet, prefer a host name its certificate is valid for, such as a Synology DDNS name. If you accept an untrusted certificate there, someone in between could pose as the NAS and read the password.
 
 ### Where connections are stored
 
